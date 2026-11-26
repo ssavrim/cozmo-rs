@@ -88,7 +88,8 @@ cargo run --example simulator -- 127.0.0.1:5551
 cargo run --example minimal -- 127.0.0.1:5551      # in a second terminal
 ```
 
-See [the architecture](docs/architecture.md).
+See [the architecture](docs/architecture.md) and, before sending a change,
+[the contribution guide](./CONTRIBUTING.md).
 
 ## Project status
 
