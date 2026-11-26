@@ -1,0 +1,79 @@
+# Architecture
+
+## Modules
+
+| Modules | Role |
+| --- | --- |
+| `protocol`, `frame` | Firmware messages and enumerations, little endian codecs, frames |
+| `window`, `connection` | UDP transport: acknowledgements, retransmission, ordering, ping |
+| `client`, `robot`, `run` | Initialization, states, motors, screen, camera, cubes |
+| `event`, `filter`, `robot_debug` | Events, packet filters, firmware messages |
+| `sensors`, `util`, `edges` | Orientation, taps, battery, geometry, memory of the table edges |
+| `camera`, `image`, `lights`, `cube_lights` | Camera images, screen, lights |
+| `flatbuffer`, `anim`, `anim_controller`, `procedural_face` | Animations, 30 Hz scheduling, face |
+| `audio`, `audiokinetic`, `anim_audio` | PCM, speech synthesis, Wwise banks, mixing |
+| `markers`, `vision`, `face_registry` | Markers, faces (Haar cascade and LBPH), motion |
+| `emotions`, `needs`, `activity`, `behavior`, `brain`, `companion` | Mood, needs, choices and reactions |
+| `resources`, `capture`, `firmware` | Resource preparation, PCAP, update |
+| `mcp_server` | Bounded MCP tools |
+
+## Execution model
+
+The client starts no network thread. `Client::poll` handles one packet, the
+acknowledgements, the retransmissions and the animation frames; `Client::wait`
+does so for a duration, and `Client::process_pending` handles the packets already
+received. A loop that calls `poll` only once per turn falls behind the robot:
+states get old and sound breaks up.
+
+The decision models take a clock in seconds and an explicit random generator.
+`Brain::update` consumes the events of the client; freeplay is off by default.
+
+Synchronous movements have a bounded duration and stop on an error, a stale
+state, a pick up, a fall or a detected edge. `Drop` attempts a stop and a
+disconnection, and the command-line tool handles Ctrl-C.
+
+## Robot behavior taken into account
+
+- **Sound**: frames of 744 samples at 30 Hz, with at most 7 frames queued ahead.
+  The robot discards what does not fit in its buffer.
+- **Camera**: only the last chunk of an image carries the chunk count; received
+  frames can exceed the 1051 bytes of a sent frame. The first images after the
+  camera starts are distorted (`camera::SETTLE_TIME`).
+- **Turns**: the treads slip. A turn on the spot uses the angular speed command
+  and stops at the heading asked, ahead of the overshoot. This margin depends on
+  the speed and on the floor.
+- **Screen**: a very complex image can exceed the size of a frame; sending it
+  then returns `LengthOverflow`.
+
+## Generated code
+
+`protocol/schema.json` describes the messages. `cargo xtask` writes
+`src/protocol/generated.rs` and `tests/wire_compatibility.rs` from it; the latter
+compares the codecs with the reference encodings of
+`tests/fixtures/packets.tsv`. Both files are committed, and continuous
+integration checks that they are up to date. Adding a message also requires its
+reference encodings.
+
+The other data of `tests/fixtures` is fixed: reference animations, screen images,
+audio, needs, markers and face descriptors.
+
+An optional check runs on prepared resources:
+
+```sh
+COZMO_TEST_RESOURCES=/path/to/assets cargo test --test original_resources -- --ignored
+```
+
+## Limitations
+
+- Only the behavior classes `PlayAnim`, `PlayArbitraryAnim`, `ReactToCliff` and
+  `DriveOffCharger` are recognized, and the last one does not drive. The others
+  end at once. Some activity strategies and sound effects are not interpreted;
+  unknown Wwise objects are reported.
+- The procedural face is rendered by geometric rasterization: the shapes differ
+  slightly from those of PyCozmo.
+- The marker search is specific to this project. Marker poses are estimated from
+  a homography, without correcting the camera distortion.
+- Face detection reads frontal Haar cascades without tilted features. No cascade
+  and no face model is provided. Enrolled faces stay on the machine
+  (`~/.local/share/cozmo-rs/faces`, or `$COZMO_RS_FACE_DIR`).
+- The viewer (`desktop`) is optional and uses X11 on Linux.

@@ -1,0 +1,54 @@
+{
+  "DecayRates": {
+    "ConnectedDecayRatesRepair": [
+      {
+        "Threshold": 0.03,
+        "DecayPerMinute": 0.01
+      }
+    ],
+    "ConnectedDecayRatesEnergy": [
+      {
+        "Threshold": 0.3,
+        "DecayPerMinute": 0.05
+      },
+      {
+        "Threshold": 0.6,
+        "DecayPerMinute": 0.1
+      }
+    ],
+    "ConnectedDecayRatesPlay": [
+      {
+        "Threshold": 0.5,
+        "DecayPerMinute": 0.0
+      }
+    ],
+    "UnconnectedDecayRatesEnergy": [
+      {
+        "Threshold": 0.6,
+        "DecayPerMinute": 0.001
+      }
+    ]
+  },
+  "DecayModifiers": {
+    "ConnectedDecayModifiersRepair": [
+      {
+        "Threshold": 0.0,
+        "OtherNeedsAffected": [
+          {
+            "OtherNeedID": "Play",
+            "Multiplier": 1
+          }
+        ]
+      },
+      {
+        "Threshold": 0.5,
+        "OtherNeedsAffected": [
+          {
+            "OtherNeedID": "Energy",
+            "Multiplier": 2
+          }
+        ]
+      }
+    ]
+  }
+}

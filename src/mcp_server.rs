@@ -1,0 +1,826 @@
+//! Bounded robot tools and MCP 2025-11-25 JSON-RPC over stdio.
+use crate::{
+    Client, Error, Result, lights::Color, protocol::TurnInPlaceAtAngularSpeed, robot::status,
+};
+use serde_json::{Value, json};
+use std::{
+    collections::BTreeSet,
+    io::{BufRead, Write},
+    path::PathBuf,
+    time::{Duration, Instant},
+};
+/// Heading that the robot still turns after the stop of a turn at 60 degrees per second, in radians
+/// (5.5 degrees). It depends on the speed and on the floor.
+const TURN_COAST_RAD: f64 = 0.096;
+/// Time allowed to a turn beyond its angle divided by its speed, for the acceleration.
+const TURN_MARGIN_SECONDS: f64 = 1.5;
+/// What the wheels do during a movement.
+#[derive(Clone, Copy)]
+enum Movement {
+    /// Wheel speeds in mm/s.
+    Wheels(f64, f64),
+    /// Turn on the spot at `speed` radians per second until the heading has changed by `angle` radians.
+    Turn { angle: f64, speed: f64 },
+}
+/// Animation tracks that drive the wheels.
+const WHEEL_TRACKS: [&str; 2] = ["BodyMotionKeyFrame", "TurnToRecordedHeadingKeyFrame"];
+#[derive(Debug, Clone)]
+pub struct Limits {
+    pub max_drive_mm: f64,
+    pub max_speed_mmps: f64,
+    pub default_speed_mmps: f64,
+    pub max_turn_deg: f64,
+    pub turn_speed_dps: f64,
+    pub max_seconds: f64,
+    /// Longest wait for the end of an animation.
+    pub animation_seconds: f64,
+}
+impl Default for Limits {
+    fn default() -> Self {
+        Self {
+            max_drive_mm: 200.,
+            max_speed_mmps: 60.,
+            default_speed_mmps: 40.,
+            max_turn_deg: 180.,
+            turn_speed_dps: 60.,
+            max_seconds: 6.,
+            animation_seconds: 20.,
+        }
+    }
+}
+pub struct RobotController {
+    pub client: Option<Client>,
+    pub address: String,
+    pub allow_drive: bool,
+    pub edge_guard: bool,
+    pub limits: Limits,
+    pub resources: PathBuf,
+    pub cancelled: std::sync::Arc<std::sync::atomic::AtomicBool>,
+}
+fn color(name: &str) -> Result<Color> {
+    match name.to_ascii_lowercase().as_str() {
+        "off" => Ok(Color::OFF),
+        "red" => Ok(Color::RED),
+        "green" => Ok(Color::GREEN),
+        "blue" => Ok(Color::BLUE),
+        "white" => Ok(Color::WHITE),
+        _ => Err(Error::Invalid("color; use off, red, green, blue or white")),
+    }
+}
+fn finite(v: &Value, key: &str) -> Result<f64> {
+    v[key]
+        .as_f64()
+        .filter(|n| n.is_finite())
+        .ok_or_else(|| Error::Detail(format!("{key} must be a finite number")))
+}
+impl RobotController {
+    pub fn new(address: String, allow_drive: bool) -> Self {
+        Self {
+            client: None,
+            address,
+            allow_drive,
+            edge_guard: true,
+            limits: Limits::default(),
+            resources: crate::resources::resource_root(),
+            cancelled: Default::default(),
+        }
+    }
+    fn client(&mut self) -> Result<&mut Client> {
+        self.client.as_mut().ok_or(Error::Disconnected)
+    }
+    pub fn connect(&mut self) -> Result<Value> {
+        if self.client.is_none() {
+            self.client = Some(Client::connect(
+                self.address.as_str(),
+                Duration::from_secs(5),
+            )?);
+        }
+        self.status()
+    }
+    pub fn disconnect(&mut self) -> Result<Value> {
+        if let Some(mut client) = self.client.take() {
+            client.disconnect()?;
+        }
+        Ok(json!({"connected":false}))
+    }
+    pub fn status(&mut self) -> Result<Value> {
+        let allow = self.allow_drive;
+        let edge_guard = self.edge_guard;
+        let client = self.client()?;
+        let s = client
+            .robot_state
+            .as_ref()
+            .ok_or(Error::Invalid("robot state"))?;
+        let known_edges = client
+            .table_memory
+            .edges
+            .iter()
+            .filter(|e| {
+                client.table_memory.origin == Some(s.pose_origin_id)
+                    && client.now() - e.seen <= 1800.
+            })
+            .count();
+        let backup = client.table_memory.backup_room(
+            s.pose_x as f64,
+            s.pose_y as f64,
+            s.pose_angle_rad as f64,
+            s.pose_origin_id,
+            100.,
+            5.,
+            10.,
+        );
+        Ok(
+            json!({"connected":true,"battery_percent":crate::sensors::estimate_battery_percent(s.battery_voltage as f64),"battery_volts":s.battery_voltage,"on_charger":s.status&status::IS_ON_CHARGER!=0,"charging":s.status&status::IS_CHARGING!=0,"picked_up":s.status&status::IS_PICKED_UP!=0,"cliff_detected":s.status&status::CLIFF_DETECTED!=0,"moving":s.status&status::IS_MOVING!=0,"head_angle_deg":s.head_angle_rad.to_degrees(),"pose_mm_deg":[s.pose_x,s.pose_y,s.pose_angle_rad.to_degrees()],"drive_allowed":allow,"edge_guard":edge_guard,"known_edges":known_edges,"backup_room_mm":backup,"cubes_available":client.available_objects.values().filter(|o|(1..=3).contains(&o.object_type.0)).map(|o|format!("0x{:08x}",o.factory_id)).collect::<Vec<_>>(),"cubes_connected":client.connected_objects.keys().collect::<Vec<_>>()}),
+        )
+    }
+    fn check_can_drive(&self, backing: bool) -> Result<()> {
+        if !self.allow_drive {
+            return Err(Error::Invalid("wheels disabled; start with --allow-drive"));
+        }
+        let client = self.client.as_ref().ok_or(Error::Disconnected)?;
+        let flags = client
+            .robot_state
+            .as_ref()
+            .ok_or(Error::Invalid("missing robot state"))?
+            .status;
+        if client
+            .state_age()
+            .is_none_or(|age| age > Duration::from_millis(500))
+        {
+            return Err(Error::Invalid("stale robot state"));
+        }
+        if flags & (status::IS_PICKED_UP | status::IS_FALLING) != 0 {
+            return Err(Error::Invalid("robot picked up or falling"));
+        }
+        if flags & status::CLIFF_DETECTED != 0 && !(backing && self.edge_guard) {
+            return Err(Error::Invalid("cliff detected"));
+        }
+        Ok(())
+    }
+    fn run_wheels(&mut self, movement: Movement, seconds: f64, mut result: Value) -> Result<Value> {
+        let backing = matches!(movement, Movement::Wheels(left, right) if left < 0. && right < 0.);
+        self.check_can_drive(backing)?;
+        let seconds = seconds.min(self.limits.max_seconds);
+        let edge_guard = self.edge_guard;
+        let cancel = self.cancelled.clone();
+        if cancel.swap(false, std::sync::atomic::Ordering::SeqCst) {
+            result["stopped_by"] = json!("stop");
+            result["seconds"] = json!(0);
+            return Ok(result);
+        }
+        let client = self.client()?;
+        let mut heading = client
+            .robot_state
+            .as_ref()
+            .ok_or(Error::Invalid("missing robot state"))?
+            .pose_angle_rad as f64;
+        let mut turned = 0f64;
+        match movement {
+            Movement::Wheels(left, right) => client.drive_wheels(left as f32, right as f32)?,
+            Movement::Turn { angle, speed } => client.send(&TurnInPlaceAtAngularSpeed {
+                speed_rad_per_sec: speed.copysign(angle) as f32,
+                accel_rad_per_sec2: 10.,
+            })?,
+        }
+        let mut reached = false;
+        let start = Instant::now();
+        let mut stopped_by = None;
+        let outcome = (|| {
+            while start.elapsed().as_secs_f64() < seconds {
+                client.poll(Duration::from_millis(20))?;
+                let s = client
+                    .robot_state
+                    .as_ref()
+                    .ok_or(Error::Invalid("missing robot state"))?;
+                if let Movement::Turn { angle, .. } = movement {
+                    use std::f64::consts::{PI, TAU};
+                    let new = s.pose_angle_rad as f64;
+                    turned += (new - heading + PI).rem_euclid(TAU) - PI;
+                    heading = new;
+                    reached = turned * angle.signum()
+                        >= angle.abs() - TURN_COAST_RAD.min(angle.abs() / 2.);
+                }
+                stopped_by = if cancel.swap(false, std::sync::atomic::Ordering::SeqCst)
+                    || crate::run::shutdown_requested()
+                {
+                    Some("stop")
+                } else if client
+                    .state_age()
+                    .is_none_or(|age| age > Duration::from_millis(500))
+                {
+                    Some("stale state")
+                } else if s.status & status::IS_PICKED_UP != 0 {
+                    Some("picked up")
+                } else if s.status & status::IS_FALLING != 0 {
+                    Some("falling")
+                } else if s.status & status::CLIFF_DETECTED != 0 && !(backing && edge_guard) {
+                    Some("cliff")
+                } else if backing
+                    && edge_guard
+                    && client.table_memory.backup_room(
+                        s.pose_x as f64,
+                        s.pose_y as f64,
+                        s.pose_angle_rad as f64,
+                        s.pose_origin_id,
+                        15.,
+                        5.,
+                        10.,
+                    ) < 10.
+                {
+                    Some("unknown floor")
+                } else {
+                    None
+                };
+                if stopped_by.is_some() || reached {
+                    break;
+                }
+            }
+            Ok(())
+        })();
+        let stop = client.stop_all_motors();
+        let flush = client.connection_flush(Duration::from_millis(500));
+        outcome.and(stop).and(flush)?;
+        result["seconds"] = json!(seconds);
+        if matches!(movement, Movement::Turn { .. }) {
+            // Let the robot come to rest, then report how far it has turned.
+            client.wait(Duration::from_millis(300))?;
+            if let Some(s) = client.robot_state.as_ref() {
+                use std::f64::consts::{PI, TAU};
+                turned += (s.pose_angle_rad as f64 - heading + PI).rem_euclid(TAU) - PI;
+            }
+            result["seconds"] = json!(start.elapsed().as_secs_f64());
+            result["turned_deg"] = json!(turned.to_degrees());
+            if !reached && stopped_by.is_none() {
+                stopped_by = Some("time");
+            }
+        }
+        result["stopped_by"] = json!(stopped_by);
+        Ok(result)
+    }
+    pub fn drive(&mut self, mut distance: f64, speed: Option<f64>) -> Result<Value> {
+        if !distance.is_finite() || speed.is_some_and(|s| !s.is_finite()) {
+            return Err(Error::Invalid("drive values"));
+        }
+        let speed = speed
+            .unwrap_or(self.limits.default_speed_mmps)
+            .abs()
+            .min(self.limits.max_speed_mmps);
+        if speed <= 0. {
+            return Err(Error::Invalid("zero drive speed"));
+        }
+        distance = distance.clamp(-self.limits.max_drive_mm, self.limits.max_drive_mm);
+        self.check_can_drive(distance < 0.)?;
+        let mut limited = None;
+        // The wheels run max_seconds at most: the distance is what they cover in that time.
+        let reach = speed * self.limits.max_seconds;
+        if distance.abs() > reach {
+            distance = reach.copysign(distance);
+            limited = Some("time");
+        }
+        if self.edge_guard && distance != 0. {
+            let c = self.client()?;
+            let s = c.robot_state.as_ref().unwrap();
+            if distance < 0. {
+                let room = c.table_memory.backup_room(
+                    s.pose_x as f64,
+                    s.pose_y as f64,
+                    s.pose_angle_rad as f64,
+                    s.pose_origin_id,
+                    -distance,
+                    5.,
+                    10.,
+                );
+                if room < 10. {
+                    return Err(Error::Invalid("unknown floor behind robot"));
+                }
+                if room < -distance {
+                    distance = -room;
+                    limited = Some("known floor");
+                }
+            } else {
+                let ahead = c.table_memory.clear_ahead(
+                    s.pose_x as f64,
+                    s.pose_y as f64,
+                    s.pose_angle_rad as f64,
+                    s.pose_origin_id,
+                    c.now(),
+                    distance,
+                    10.,
+                );
+                if ahead < 10. {
+                    return Err(Error::Invalid("known edge ahead"));
+                }
+                if ahead < distance {
+                    distance = ahead;
+                    limited = Some("known edge");
+                }
+            }
+        }
+        let seconds = distance.abs() / speed;
+        let mut result = json!({"distance_mm":distance,"speed_mmps":speed});
+        if let Some(limited) = limited {
+            result["limited_by"] = json!(limited);
+        }
+        let wheel = distance.signum() * speed;
+        self.run_wheels(Movement::Wheels(wheel, wheel), seconds, result)
+    }
+    pub fn turn(&mut self, angle: f64) -> Result<Value> {
+        if !angle.is_finite() {
+            return Err(Error::Invalid("turn angle"));
+        }
+        let mut angle = angle.clamp(-self.limits.max_turn_deg, self.limits.max_turn_deg);
+        self.check_can_drive(false)?;
+        if self.edge_guard && angle != 0. {
+            let c = self.client()?;
+            let s = c.robot_state.as_ref().unwrap();
+            if !c
+                .table_memory
+                .can_turn(s.pose_x as f64, s.pose_y as f64, s.pose_origin_id, c.now())
+            {
+                return Err(Error::Invalid("known edge too close to turn"));
+            }
+        }
+        if angle == 0. {
+            return Ok(json!({"angle_deg":0.,"turned_deg":0.,"seconds":0.,"stopped_by":null}));
+        }
+        let speed = self.limits.turn_speed_dps;
+        let reach = speed * self.limits.max_seconds;
+        let limited = angle.abs() > reach;
+        if limited {
+            angle = reach.copysign(angle);
+        }
+        let mut result = json!({"angle_deg":angle});
+        if limited {
+            result["limited_by"] = json!("time");
+        }
+        // Wheel speeds computed from the width of the robot turn it less than half as far: its treads slip.
+        let seconds = (angle.abs() / speed + TURN_MARGIN_SECONDS).min(self.limits.max_seconds);
+        self.run_wheels(
+            Movement::Turn {
+                angle: angle.to_radians(),
+                speed: speed.to_radians(),
+            },
+            seconds,
+            result,
+        )
+    }
+    /// Play a clip of an animation group until its end, `animation_seconds` at most, or a stop request. The
+    /// wheels are left out unless `wheels` is set; they then run under the checks of a drive.
+    pub fn play_animation(&mut self, name: &str, wheels: bool) -> Result<Value> {
+        let root = self.resources.clone();
+        let c = self.client()?;
+        if c.animation_library.is_none() {
+            c.load_anims(root)?;
+        }
+        let known = c.animation_library.as_ref().is_some_and(|library| {
+            let group = library
+                .triggers
+                .get(name)
+                .map(String::as_str)
+                .unwrap_or(name);
+            library.groups.contains_key(group)
+        });
+        if !known {
+            return Err(Error::Detail(format!(
+                "unknown animation group {name:?}; see list_animations"
+            )));
+        }
+        if wheels {
+            self.check_can_drive(false)?;
+            if self.edge_guard {
+                let c = self.client()?;
+                let s = c
+                    .robot_state
+                    .as_ref()
+                    .ok_or(Error::Invalid("missing robot state"))?;
+                if !c.table_memory.can_turn(
+                    s.pose_x as f64,
+                    s.pose_y as f64,
+                    s.pose_origin_id,
+                    c.now(),
+                ) {
+                    return Err(Error::Invalid("known edge too close to move the wheels"));
+                }
+            }
+        }
+        let cancel = self.cancelled.clone();
+        let timeout = Duration::from_secs_f64(self.limits.animation_seconds);
+        let c = self.client()?;
+        if cancel.swap(false, std::sync::atomic::Ordering::SeqCst) {
+            return Ok(
+                json!({"animation":name,"clip":null,"wheels":wheels,"finished":false,"stopped_by":"stop"}),
+            );
+        }
+        let allowed: BTreeSet<String> = crate::anim::TRACKS
+            .iter()
+            .filter(|track| wheels || !WHEEL_TRACKS.contains(track))
+            .map(|track| track.to_string())
+            .collect();
+        let clip = c
+            .play_anim_group_filtered(name, Some(&allowed))?
+            .ok_or_else(|| {
+                Error::Detail(format!(
+                    "no animation of group {name:?} can be played now (cooldown or head angle)"
+                ))
+            })?;
+        // Forget the end of an earlier animation.
+        c.animation.animation_completed = false;
+        c.drain_events().for_each(drop);
+        let start = Instant::now();
+        let mut finished = false;
+        let mut stopped_by = None;
+        let outcome = (|| {
+            while !finished && start.elapsed() < timeout {
+                c.poll(Duration::from_millis(20))?;
+                finished = c
+                    .drain_events()
+                    .any(|e| matches!(e, crate::event::Event::AnimationCompleted));
+                let flags = c.robot_state.as_ref().map(|s| s.status).unwrap_or(0);
+                stopped_by = if cancel.swap(false, std::sync::atomic::Ordering::SeqCst)
+                    || crate::run::shutdown_requested()
+                {
+                    Some("stop")
+                } else if !wheels {
+                    None
+                } else if c
+                    .state_age()
+                    .is_none_or(|age| age > Duration::from_millis(500))
+                {
+                    Some("stale state")
+                } else if flags & status::IS_PICKED_UP != 0 {
+                    Some("picked up")
+                } else if flags & status::IS_FALLING != 0 {
+                    Some("falling")
+                } else if flags & status::CLIFF_DETECTED != 0 {
+                    Some("cliff")
+                } else {
+                    None
+                };
+                if stopped_by.is_some() {
+                    break;
+                }
+            }
+            Ok::<_, Error>(())
+        })();
+        let cleanup = if !finished {
+            c.cancel_anim()
+        } else if wheels {
+            c.stop_all_motors()
+        } else {
+            Ok(())
+        };
+        let flush = c.connection_flush(Duration::from_millis(500));
+        outcome.and(cleanup).and(flush)?;
+        Ok(
+            json!({"animation":name,"clip":clip,"wheels":wheels,"finished":finished,"stopped_by":stopped_by}),
+        )
+    }
+    pub fn capture_image(&mut self) -> Result<Vec<u8>> {
+        let client = self.client()?;
+        if client.camera_streaming_since(false).is_none() {
+            client.enable_camera(true, false)?;
+        }
+        // The first images after the camera starts are distorted.
+        let settled = client
+            .camera_streaming_since(false)
+            .map(|since| since + crate::camera::SETTLE_TIME)
+            .ok_or(Error::Invalid("camera"))?;
+        while Instant::now() < settled {
+            client.poll(Duration::from_millis(20))?;
+        }
+        client.process_pending()?;
+        let previous = client.latest_image.as_ref().map(|i| i.image_id);
+        let start = Instant::now();
+        while start.elapsed() < Duration::from_secs(5) {
+            client.poll(Duration::from_millis(20))?;
+            if let Some(frame) = client
+                .latest_image
+                .as_ref()
+                .filter(|i| Some(i.image_id) != previous)
+            {
+                let mut bytes = vec![];
+                image::codecs::jpeg::JpegEncoder::new_with_quality(&mut bytes, 85)
+                    .encode_image(&image::DynamicImage::ImageRgb8(frame.image.clone()))?;
+                return Ok(bytes);
+            }
+        }
+        Err(Error::Timeout)
+    }
+    pub fn call(&mut self, name: &str, args: &Value) -> Result<Value> {
+        match name {
+            "connect" => self.connect(),
+            "disconnect" => self.disconnect(),
+            "status" => self.status(),
+            "stop" => {
+                self.cancelled
+                    .store(false, std::sync::atomic::Ordering::SeqCst);
+                let c = self.client()?;
+                c.cancel_anim()?;
+                c.connection_flush(Duration::from_millis(500))?;
+                Ok(json!({"stopped":true}))
+            }
+            "move_head" => {
+                let angle = finite(args, "angle_deg")?.clamp(-25., 44.5);
+                self.client()?.set_head_angle(angle.to_radians() as f32)?;
+                Ok(json!({"head_angle_deg":angle}))
+            }
+            "move_lift" => {
+                let h = finite(args, "height")?.clamp(0., 1.);
+                self.client()?.set_lift_height(32. + h as f32 * 60.)?;
+                Ok(json!({"lift":h}))
+            }
+            "drive" => self.drive(
+                finite(args, "distance_mm")?,
+                args.get("speed_mmps")
+                    .filter(|v| !v.is_null())
+                    .map(|_| finite(args, "speed_mmps"))
+                    .transpose()?,
+            ),
+            "turn" => self.turn(finite(args, "angle_deg")?),
+            "set_backpack_color" => {
+                let name = crate::config::string(args, "color")?;
+                self.client()?.set_all_backpack_lights(color(name)?)?;
+                Ok(json!({"backpack":name}))
+            }
+            "say" => {
+                let text = crate::config::string(args, "text")?;
+                if text.trim().is_empty() || text.chars().count() > 300 {
+                    return Err(Error::Invalid("text length; expected 1..300"));
+                }
+                self.client()?.say_text(text, "en")?;
+                Ok(json!({"said":text}))
+            }
+            "list_animations" => {
+                let root = self.resources.clone();
+                let c = self.client()?;
+                if c.animation_library.is_none() {
+                    c.load_anims(root)?;
+                }
+                Ok(json!(
+                    c.animation_library
+                        .as_ref()
+                        .ok_or(Error::Invalid("animations not loaded"))?
+                        .trigger_names()
+                ))
+            }
+            "play_animation" => {
+                let name = crate::config::string(args, "name")?;
+                let wheels = match &args["wheels"] {
+                    Value::Null => false,
+                    value => value
+                        .as_bool()
+                        .ok_or(Error::Invalid("wheels; expected true or false"))?,
+                };
+                self.play_animation(name, wheels)
+            }
+            "camera_image" => {
+                use base64::Engine;
+                let data = self.capture_image()?;
+                Ok(
+                    json!({"content":[{"type":"image","data":base64::engine::general_purpose::STANDARD.encode(data),"mimeType":"image/jpeg"}],"isError":false}),
+                )
+            }
+            "find_markers" => {
+                let library = crate::markers::MarkerLibrary::load(
+                    self.resources.join(crate::markers::LIBRARY_FILENAME),
+                )?;
+                let image = image::load_from_memory(&self.capture_image()?)?.to_luma8();
+                let detector = crate::markers::MarkerDetector::new(library)?;
+                Ok(json!(detector.detect(&image).iter().map(|m|json!({"marker_type":m.marker_type,"cube":crate::markers::cube_marker(m.marker_type).map(|c|c.0),"center_px":m.center(),"image_size":[image.width(),image.height()]})).collect::<Vec<_>>()))
+            }
+            "connect_cube" => {
+                let c = self.client()?;
+                let deadline = Instant::now() + Duration::from_secs(15);
+                let mut factory = None;
+                while Instant::now() < deadline {
+                    factory = c
+                        .available_objects
+                        .values()
+                        .find(|o| (1..=3).contains(&o.object_type.0))
+                        .map(|o| o.factory_id);
+                    if factory.is_some() {
+                        break;
+                    }
+                    c.poll(Duration::from_millis(50))?;
+                }
+                let id = factory.ok_or(Error::Invalid("no cube found; wake it by moving it"))?;
+                c.set_object_connection(id, true)?;
+                let deadline = Instant::now() + Duration::from_secs(10);
+                while Instant::now() < deadline {
+                    c.poll(Duration::from_millis(20))?;
+                    if let Some(o) = c.connected_objects.values().find(|o| o.factory_id == id) {
+                        return Ok(
+                            json!({"object_id":o.object_id,"factory_id":format!("0x{id:08x}")}),
+                        );
+                    }
+                }
+                Err(Error::Timeout)
+            }
+            "set_cube_color" => {
+                let id = u32::try_from(
+                    args["object_id"]
+                        .as_u64()
+                        .ok_or(Error::Invalid("cube ID"))?,
+                )
+                .map_err(|_| Error::Invalid("cube ID"))?;
+                let name = crate::config::string(args, "color")?;
+                let color = color(name)?;
+                let c = self.client()?;
+                if !c.connected_objects.contains_key(&id) {
+                    return Err(Error::Invalid("cube not connected"));
+                }
+                c.set_cube_lights(id, std::array::from_fn(|_| color.solid(true)), 0, Some(128))?;
+                Ok(json!({"object_id":id,"color":name}))
+            }
+            _ => Err(Error::Invalid("tool name")),
+        }
+    }
+}
+pub fn tools() -> Value {
+    let specs = [
+        ("connect", "Connect over Cozmo Wi-Fi", json!({}), vec![]),
+        ("disconnect", "Stop and disconnect", json!({}), vec![]),
+        ("status", "Read robot state", json!({}), vec![]),
+        (
+            "stop",
+            "Stop the wheels, head, lift and animation at once, also during a drive, a turn or an animation",
+            json!({}),
+            vec![],
+        ),
+        (
+            "move_head",
+            "Set head angle in degrees",
+            json!({"angle_deg":{"type":"number"}}),
+            vec!["angle_deg"],
+        ),
+        (
+            "move_lift",
+            "Lift height ratio, 0..1",
+            json!({"height":{"type":"number"}}),
+            vec!["height"],
+        ),
+        (
+            "drive",
+            "Bounded straight drive; mm and mm/s",
+            json!({"distance_mm":{"type":"number"},"speed_mmps":{"type":"number"}}),
+            vec!["distance_mm"],
+        ),
+        (
+            "turn",
+            "Bounded point turn in degrees",
+            json!({"angle_deg":{"type":"number"}}),
+            vec!["angle_deg"],
+        ),
+        (
+            "set_backpack_color",
+            "Set backpack color",
+            json!({"color":{"type":"string"}}),
+            vec!["color"],
+        ),
+        (
+            "say",
+            "Speak with local eSpeak NG",
+            json!({"text":{"type":"string","maxLength":300}}),
+            vec!["text"],
+        ),
+        (
+            "list_animations",
+            "List prepared animation groups",
+            json!({}),
+            vec![],
+        ),
+        (
+            "play_animation",
+            "Play an animation group and wait for its end, 20 s at most. With wheels=true its body motions play too (refused when picked up, at a cliff or near a known edge; stopped on a pick up or a cliff)",
+            json!({"name":{"type":"string"},"wheels":{"type":"boolean"}}),
+            vec!["name"],
+        ),
+        (
+            "camera_image",
+            "Capture a JPEG camera frame",
+            json!({}),
+            vec![],
+        ),
+        (
+            "find_markers",
+            "Recognize cube and charger markers",
+            json!({}),
+            vec![],
+        ),
+        (
+            "connect_cube",
+            "Discover and connect a cube",
+            json!({}),
+            vec![],
+        ),
+        (
+            "set_cube_color",
+            "Set a connected cube color",
+            json!({"object_id":{"type":"integer","minimum":0},"color":{"type":"string"}}),
+            vec!["object_id", "color"],
+        ),
+    ];
+    json!({"tools":specs.into_iter().map(|(name,description,properties,required)|json!({"name":name,"description":description,"inputSchema":{"type":"object","properties":properties,"required":required,"additionalProperties":false}})).collect::<Vec<_>>()})
+}
+pub fn handle(controller: &mut RobotController, request: Value) -> Option<Value> {
+    let id = request.get("id")?.clone();
+    if request["jsonrpc"] != "2.0" {
+        return Some(
+            json!({"jsonrpc":"2.0","id":id,"error":{"code":-32600,"message":"Invalid Request"}}),
+        );
+    }
+    let method = request["method"].as_str().unwrap_or("");
+    let result = match method {
+        "initialize" => Ok(
+            json!({"protocolVersion":"2025-11-25","capabilities":{"tools":{}},"serverInfo":{"name":"cozmo-rs","version":env!("CARGO_PKG_VERSION")}}),
+        ),
+        "ping" => Ok(json!({})),
+        "tools/list" => Ok(tools()),
+        "tools/call" => {
+            let params = &request["params"];
+            let name = params["name"].as_str().unwrap_or("");
+            match controller.call(name, &params["arguments"]) {
+                Ok(v) if name == "camera_image" => Ok(v),
+                Ok(value) => Ok(
+                    json!({"content":[{"type":"text","text":serde_json::to_string(&value).unwrap()}],"isError":false}),
+                ),
+                Err(e) => {
+                    Ok(json!({"content":[{"type":"text","text":e.to_string()}],"isError":true}))
+                }
+            }
+        }
+        _ => Err(Error::Invalid("method")),
+    };
+    Some(match result {
+        Ok(result) => json!({"jsonrpc":"2.0","id":id,"result":result}),
+        Err(_) => {
+            json!({"jsonrpc":"2.0","id":id,"error":{"code":-32601,"message":"Method not found; supported MCP version: 2025-11-25"}})
+        }
+    })
+}
+
+pub fn serve_stdio(mut controller: RobotController) -> Result<()> {
+    use std::io::Read;
+    let (tx, rx) = std::sync::mpsc::sync_channel(32);
+    let cancelled = controller.cancelled.clone();
+    std::thread::spawn(move || {
+        let stdin = std::io::stdin();
+        let mut input = stdin.lock();
+        loop {
+            let mut line = String::new();
+            match Read::by_ref(&mut input).take(1 << 20).read_line(&mut line) {
+                Ok(0) | Err(_) => break,
+                Ok(_) => {
+                    if let Ok(request) = serde_json::from_str::<Value>(&line) {
+                        if request["method"] == "notifications/cancelled"
+                            || (request["method"] == "tools/call"
+                                && request["params"]["name"] == "stop")
+                        {
+                            cancelled.store(true, std::sync::atomic::Ordering::SeqCst);
+                        }
+                    }
+                    if !line.ends_with('\n') || tx.send(line).is_err() {
+                        break;
+                    }
+                }
+            }
+        }
+    });
+    let mut stdout = std::io::stdout().lock();
+    while !crate::run::shutdown_requested() {
+        if let Some(client) = controller.client.as_mut() {
+            if let Err(e) = client.process_pending() {
+                eprintln!("Cozmo connection: {e}");
+                let _ = controller.disconnect();
+            }
+        }
+        match rx.recv_timeout(Duration::from_millis(10)) {
+            Ok(line) => {
+                let reply = match serde_json::from_str::<Value>(&line) {
+                    Ok(request) => {
+                        // Requests are handled in order: the one that this notification cancels is over, so
+                        // it must not cancel the next movement.
+                        if request["method"] == "notifications/cancelled" {
+                            controller
+                                .cancelled
+                                .store(false, std::sync::atomic::Ordering::SeqCst);
+                        }
+                        handle(&mut controller, request)
+                    }
+                    Err(_) => Some(
+                        json!({"jsonrpc":"2.0","id":null,"error":{"code":-32700,"message":"Parse error"}}),
+                    ),
+                };
+                if let Some(reply) = reply {
+                    serde_json::to_writer(&mut stdout, &reply)?;
+                    writeln!(stdout)?;
+                    stdout.flush()?;
+                }
+            }
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+            Err(_) => break,
+        }
+    }
+    let _ = controller.disconnect();
+    Ok(())
+}

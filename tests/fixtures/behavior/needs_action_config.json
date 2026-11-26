@@ -1,0 +1,34 @@
+{
+  "actionDeltas": [
+    {
+      "actionId": "Feed",
+      "repairDelta": 0,
+      "repairRange": 0,
+      "energyDelta": 0.3,
+      "energyRange": 0,
+      "playDelta": 0,
+      "playRange": 0,
+      "cooldownSecs": 10
+    },
+    {
+      "actionId": "RepairHead",
+      "repairDelta": 0.33,
+      "repairRange": 0,
+      "energyDelta": 0,
+      "energyRange": 0,
+      "playDelta": 0,
+      "playRange": 0,
+      "cooldownSecs": 0
+    },
+    {
+      "actionId": "Play",
+      "repairDelta": 0,
+      "repairRange": 0,
+      "energyDelta": 0,
+      "energyRange": 0,
+      "playDelta": 0.5,
+      "playRange": 0.1,
+      "cooldownSecs": 0
+    }
+  ]
+}

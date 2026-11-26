@@ -1,0 +1,166 @@
+{
+  "clips": [
+    {
+      "Name": "synthetic-parity",
+      "keyframes": {
+        "LiftHeightKeyFrame": [
+          {
+            "triggerTime_ms": 5,
+            "durationTime_ms": 8900,
+            "height_mm": 50,
+            "heightVariability_mm": 0
+          }
+        ],
+        "ProceduralFaceKeyFrame": [
+          {
+            "triggerTime_ms": 100,
+            "faceAngle": 0.0,
+            "faceCenterX": 0.0,
+            "faceCenterY": 0.0,
+            "faceScaleX": 1.0,
+            "faceScaleY": 1.0,
+            "leftEye": [
+              0.0,
+              0.0,
+              1.0,
+              1.0,
+              0.0,
+              0.5,
+              0.5,
+              0.5,
+              0.5,
+              0.5,
+              0.5,
+              0.5,
+              0.5,
+              0.0,
+              0.0,
+              0.0,
+              0.0,
+              0.0,
+              0.0
+            ],
+            "rightEye": [
+              0.0,
+              0.0,
+              1.0,
+              1.0,
+              0.0,
+              0.5,
+              0.5,
+              0.5,
+              0.5,
+              0.5,
+              0.5,
+              0.5,
+              0.5,
+              0.0,
+              0.0,
+              0.0,
+              0.0,
+              0.0,
+              0.0
+            ]
+          }
+        ],
+        "HeadAngleKeyFrame": [
+          {
+            "triggerTime_ms": 0,
+            "durationTime_ms": 4500,
+            "angle_deg": 30,
+            "angleVariability_deg": 0
+          }
+        ],
+        "RobotAudioKeyFrame": [
+          {
+            "triggerTime_ms": 200,
+            "audioEventId": [
+              -1,
+              1234
+            ],
+            "volume": 1.0,
+            "probability": [
+              0.25,
+              0.75
+            ],
+            "hasAlts": true
+          }
+        ],
+        "BackpackLightsKeyFrame": [
+          {
+            "triggerTime_ms": 35,
+            "durationTime_ms": 70,
+            "Left": [
+              1.0,
+              0.7,
+              0.0,
+              0.0
+            ],
+            "Front": [
+              0.0,
+              0.0,
+              0.0,
+              0.0
+            ],
+            "Middle": [
+              0.0,
+              0.0,
+              0.0,
+              0.0
+            ],
+            "Back": [
+              0.0,
+              0.0,
+              0.0,
+              0.0
+            ],
+            "Right": [
+              0.0,
+              0.0,
+              0.0,
+              0.0
+            ]
+          }
+        ],
+        "FaceAnimationKeyFrame": [
+          {
+            "triggerTime_ms": 240,
+            "animName": "missing"
+          }
+        ],
+        "EventKeyFrame": [
+          {
+            "triggerTime_ms": 70,
+            "event_id": "TAPPED_BLOCK"
+          }
+        ],
+        "BodyMotionKeyFrame": [
+          {
+            "triggerTime_ms": 20,
+            "durationTime_ms": 100,
+            "radius_mm": "STRAIGHT",
+            "speed": -40
+          }
+        ],
+        "RecordHeadingKeyFrame": [
+          {
+            "triggerTime_ms": 220
+          }
+        ],
+        "TurnToRecordedHeadingKeyFrame": [
+          {
+            "triggerTime_ms": 230,
+            "durationTime_ms": 100,
+            "offset_deg": 0,
+            "speed_degPerSec": 90,
+            "accel_degPerSec2": 1000,
+            "decel_degPerSec2": 1000,
+            "tolerance_deg": 2,
+            "numHalfRevs": 0,
+            "useShortestDir": false
+          }
+        ]
+      }
+    }
+  ]
+}

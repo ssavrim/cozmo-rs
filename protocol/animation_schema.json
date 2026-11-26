@@ -1,0 +1,323 @@
+{
+  "LiftHeight": [
+    {
+      "name": "triggerTime_ms",
+      "type": "uint",
+      "default": 0
+    },
+    {
+      "name": "durationTime_ms",
+      "type": "uint",
+      "default": 0
+    },
+    {
+      "name": "height_mm",
+      "type": "ubyte",
+      "default": 0
+    },
+    {
+      "name": "heightVariability_mm",
+      "type": "ubyte",
+      "default": 0
+    }
+  ],
+  "ProceduralFace": [
+    {
+      "name": "triggerTime_ms",
+      "type": "uint",
+      "default": 0
+    },
+    {
+      "name": "faceAngle",
+      "type": "float",
+      "default": 0.0
+    },
+    {
+      "name": "faceCenterX",
+      "type": "float",
+      "default": 0.0
+    },
+    {
+      "name": "faceCenterY",
+      "type": "float",
+      "default": 0.0
+    },
+    {
+      "name": "faceScaleX",
+      "type": "float",
+      "default": 1.0
+    },
+    {
+      "name": "faceScaleY",
+      "type": "float",
+      "default": 1.0
+    },
+    {
+      "name": "leftEye",
+      "type": "[float]",
+      "default": 0
+    },
+    {
+      "name": "rightEye",
+      "type": "[float]",
+      "default": 0
+    }
+  ],
+  "HeadAngle": [
+    {
+      "name": "triggerTime_ms",
+      "type": "uint",
+      "default": 0
+    },
+    {
+      "name": "durationTime_ms",
+      "type": "uint",
+      "default": 0
+    },
+    {
+      "name": "angle_deg",
+      "type": "byte",
+      "default": 0
+    },
+    {
+      "name": "angleVariability_deg",
+      "type": "ubyte",
+      "default": 0
+    }
+  ],
+  "RobotAudio": [
+    {
+      "name": "triggerTime_ms",
+      "type": "uint",
+      "default": 0
+    },
+    {
+      "name": "audioEventId",
+      "type": "[long]",
+      "default": 0
+    },
+    {
+      "name": "volume",
+      "type": "float",
+      "default": 1.0
+    },
+    {
+      "name": "probability",
+      "type": "[float]",
+      "default": 0
+    },
+    {
+      "name": "hasAlts",
+      "type": "bool",
+      "default": true
+    }
+  ],
+  "BackpackLights": [
+    {
+      "name": "triggerTime_ms",
+      "type": "uint",
+      "default": 0
+    },
+    {
+      "name": "durationTime_ms",
+      "type": "uint",
+      "default": 0
+    },
+    {
+      "name": "Left",
+      "type": "[float]",
+      "default": 0
+    },
+    {
+      "name": "Right",
+      "type": "[float]",
+      "default": 0
+    },
+    {
+      "name": "Front",
+      "type": "[float]",
+      "default": 0
+    },
+    {
+      "name": "Middle",
+      "type": "[float]",
+      "default": 0
+    },
+    {
+      "name": "Back",
+      "type": "[float]",
+      "default": 0
+    }
+  ],
+  "FaceAnimation": [
+    {
+      "name": "triggerTime_ms",
+      "type": "uint",
+      "default": 0
+    },
+    {
+      "name": "animName",
+      "type": "string",
+      "default": 0
+    }
+  ],
+  "Event": [
+    {
+      "name": "triggerTime_ms",
+      "type": "uint",
+      "default": 0
+    },
+    {
+      "name": "event_id",
+      "type": "string",
+      "default": 0
+    }
+  ],
+  "BodyMotion": [
+    {
+      "name": "triggerTime_ms",
+      "type": "uint",
+      "default": 0
+    },
+    {
+      "name": "durationTime_ms",
+      "type": "uint",
+      "default": 0
+    },
+    {
+      "name": "radius_mm",
+      "type": "string",
+      "default": 0
+    },
+    {
+      "name": "speed",
+      "type": "short",
+      "default": 0
+    }
+  ],
+  "RecordHeading": [
+    {
+      "name": "triggerTime_ms",
+      "type": "uint",
+      "default": 0
+    }
+  ],
+  "TurnToRecordedHeading": [
+    {
+      "name": "triggerTime_ms",
+      "type": "uint",
+      "default": 0
+    },
+    {
+      "name": "durationTime_ms",
+      "type": "uint",
+      "default": 0
+    },
+    {
+      "name": "offset_deg",
+      "type": "short",
+      "default": 0
+    },
+    {
+      "name": "speed_degPerSec",
+      "type": "short",
+      "default": 0
+    },
+    {
+      "name": "accel_degPerSec2",
+      "type": "short",
+      "default": 1000
+    },
+    {
+      "name": "decel_degPerSec2",
+      "type": "short",
+      "default": 1000
+    },
+    {
+      "name": "tolerance_deg",
+      "type": "ushort",
+      "default": 2
+    },
+    {
+      "name": "numHalfRevs",
+      "type": "ushort",
+      "default": 0
+    },
+    {
+      "name": "useShortestDir",
+      "type": "bool",
+      "default": false
+    }
+  ],
+  "Keyframes": [
+    {
+      "name": "LiftHeightKeyFrame",
+      "type": "[LiftHeight]",
+      "default": 0
+    },
+    {
+      "name": "ProceduralFaceKeyFrame",
+      "type": "[ProceduralFace]",
+      "default": 0
+    },
+    {
+      "name": "HeadAngleKeyFrame",
+      "type": "[HeadAngle]",
+      "default": 0
+    },
+    {
+      "name": "RobotAudioKeyFrame",
+      "type": "[RobotAudio]",
+      "default": 0
+    },
+    {
+      "name": "BackpackLightsKeyFrame",
+      "type": "[BackpackLights]",
+      "default": 0
+    },
+    {
+      "name": "FaceAnimationKeyFrame",
+      "type": "[FaceAnimation]",
+      "default": 0
+    },
+    {
+      "name": "EventKeyFrame",
+      "type": "[Event]",
+      "default": 0
+    },
+    {
+      "name": "BodyMotionKeyFrame",
+      "type": "[BodyMotion]",
+      "default": 0
+    },
+    {
+      "name": "RecordHeadingKeyFrame",
+      "type": "[RecordHeading]",
+      "default": 0
+    },
+    {
+      "name": "TurnToRecordedHeadingKeyFrame",
+      "type": "[TurnToRecordedHeading]",
+      "default": 0
+    }
+  ],
+  "AnimClip": [
+    {
+      "name": "Name",
+      "type": "string",
+      "default": 0
+    },
+    {
+      "name": "keyframes",
+      "type": "Keyframes",
+      "default": 0
+    }
+  ],
+  "AnimClips": [
+    {
+      "name": "clips",
+      "type": "[AnimClip]",
+      "default": 0
+    }
+  ]
+}

@@ -1,0 +1,125 @@
+//! The brain on a simulated robot.
+mod common;
+use common::{Robot, TIMEOUT};
+use cozmo::{Client, brain::Brain, robot::status};
+use serde_json::{Value, json};
+use std::{
+    path::{Path, PathBuf},
+    sync::atomic::Ordering,
+    time::{Duration, Instant},
+};
+
+/// Resources with a pick up reaction that is not implemented and a cliff reaction that is.
+struct Resources(PathBuf);
+
+impl Resources {
+    fn new() -> Self {
+        let root = std::env::temp_dir().join(format!("cozmo-brain-{:x}", rand::random::<u64>()));
+        let engine = root.join("cozmo_resources/config/engine");
+        let flat = json!({"nodes":[{"x":0,"y":1}]});
+        write(
+            &engine.join("mood_config.json"),
+            json!({"decayGraphs":[{"emotionType":"default","nodes":[{"x":0,"y":1}]}],"defaultRepetitionPenalty":flat}),
+        );
+        for name in [
+            "needs_config.json",
+            "needs_decay_config.json",
+            "needs_action_config.json",
+        ] {
+            std::fs::copy(
+                Path::new(env!("CARGO_MANIFEST_DIR"))
+                    .join("tests/fixtures/behavior")
+                    .join(name),
+                engine.join(name),
+            )
+            .unwrap();
+        }
+        let system = engine.join("behaviorSystem");
+        for (id, class) in [("Pickup", "ReactToPickup"), ("Cliff", "ReactToCliff")] {
+            write(
+                &system.join(format!("behaviors/{id}.json")),
+                json!({"behaviorID":id,"behaviorClass":class}),
+            );
+        }
+        write(
+            &system.join("reactionTrigger_behavior_map.json"),
+            json!({"reactionTriggerBehaviorMap":[
+                {"reactionTrigger":"RobotPickedUp","behaviorID":"Pickup"},
+                {"reactionTrigger":"CliffDetected","behaviorID":"Cliff"}]}),
+        );
+        let assets = root.join("cozmo_resources/assets");
+        write(
+            &assets.join("cubeAnimationGroupMaps/CubeAnimationTriggerMap.json"),
+            json!({"Pairs":[]}),
+        );
+        write(
+            &assets.join("animations/cliff.json"),
+            json!({"clips":[{"Name":"cliff_01","keyframes":{"HeadAngleKeyFrame":[
+                {"triggerTime_ms":0,"durationTime_ms":100,"angle_deg":10},
+                {"triggerTime_ms":5000,"durationTime_ms":100,"angle_deg":0}]}}]}),
+        );
+        write(
+            &assets.join("animationGroups/ReactToCliff.json"),
+            json!({"Animations":[{"Name":"cliff_01","Weight":1.0,"Mood":"Default","CooldownTime_Sec":0}]}),
+        );
+        Self(root)
+    }
+}
+
+impl Drop for Resources {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn write(path: &Path, data: Value) {
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(path, data.to_string()).unwrap();
+}
+
+/// Run the brain and return the behaviors that ran, in order.
+fn run(client: &mut Client, brain: &mut Brain, seconds: f64) -> Vec<String> {
+    let start = Instant::now();
+    let mut ran: Vec<String> = vec![];
+    while start.elapsed().as_secs_f64() < seconds {
+        client.wait(Duration::from_millis(10)).unwrap();
+        brain.update(client).unwrap();
+        if let Some(id) = &brain.current_behavior {
+            if ran.last() != Some(id) {
+                ran.push(id.clone());
+            }
+        }
+    }
+    ran
+}
+
+#[test]
+fn behaviors_end_and_the_cliff_reaction_needs_a_moving_robot() {
+    let robot = Robot::start();
+    let resources = Resources::new();
+    let mut client = Client::connect(robot.address, TIMEOUT).unwrap();
+    client.load_anims(&resources.0).unwrap();
+    let mut brain = Brain::load(&resources.0, false, client.now()).unwrap();
+    run(&mut client, &mut brain, 0.3);
+
+    // A behavior that is not implemented ends at once.
+    robot.status.store(status::IS_PICKED_UP, Ordering::SeqCst);
+    assert_eq!(run(&mut client, &mut brain, 1.5), ["Pickup"]);
+    assert_eq!(brain.current_behavior, None);
+
+    // No cliff reaction for a robot held in the air, or at rest.
+    for flags in [
+        status::IS_PICKED_UP | status::CLIFF_DETECTED | status::IS_MOVING,
+        0,
+        status::CLIFF_DETECTED,
+    ] {
+        robot.status.store(flags, Ordering::SeqCst);
+        assert!(!run(&mut client, &mut brain, 1.2).contains(&"Cliff".to_string()));
+    }
+    robot.status.store(status::IS_MOVING, Ordering::SeqCst);
+    run(&mut client, &mut brain, 0.3);
+    robot
+        .status
+        .store(status::IS_MOVING | status::CLIFF_DETECTED, Ordering::SeqCst);
+    assert_eq!(run(&mut client, &mut brain, 1.5), ["Cliff"]);
+}

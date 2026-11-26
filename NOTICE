@@ -1,0 +1,34 @@
+=========================================================================
+==  NOTICE file corresponding to the section 4 d of                    ==
+==  the Apache License, Version 2.0,                                   ==
+==  in this case for the Anki Cozmo Python SDK code.                   ==
+=========================================================================
+Anki Cozmo Python SDK
+Copyright 2016-2019 Anki Inc.
+This product includes software developed as part of
+The Anki Cozmo Python SDK (https://github.com/anki/cozmo-python-sdk).
+
+
+=========================================================================
+==  NOTICE file corresponding to the section 4 d of                    ==
+==  the Apache License, Version 2.0,                                   ==
+==  in this case for the Anki cozmoclad library code.                  ==
+=========================================================================
+Anki cozmoclad library
+Copyright 2016-2019 Anki Inc.
+This product includes software developed as part of
+The Anki cozmoclad library (https://pypi.org/project/cozmoclad/).
+
+=========================================================================
+==  Provenance                                                         ==
+=========================================================================
+cozmo-rs is a Rust implementation derived from PyCozmo
+(https://github.com/zayfod/pycozmo, MIT License): protocol declaration,
+resource formats, models and firmware debug tables.
+
+The procedural expression definitions credit, through PyCozmo, the Expressive
+Eyes project by Catherine Chambers
+(https://git.brl.ac.uk/ca2-chambers/expressive-eyes).
+
+Cozmo, Anki and related names belong to their owners. This project is not
+affiliated with them and distributes no resource of the Cozmo application.

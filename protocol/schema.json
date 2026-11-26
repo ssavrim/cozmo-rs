@@ -1,0 +1,4357 @@
+{
+  "firmware_version": 2381,
+  "structs": [
+    {
+      "name": "LightState",
+      "fields": [
+        {
+          "name": "on_color",
+          "type": "u16",
+          "default": 0
+        },
+        {
+          "name": "off_color",
+          "type": "u16",
+          "default": 0
+        },
+        {
+          "name": "on_frames",
+          "type": "u8",
+          "default": 0
+        },
+        {
+          "name": "off_frames",
+          "type": "u8",
+          "default": 0
+        },
+        {
+          "name": "transition_on_frames",
+          "type": "u8",
+          "default": 0
+        },
+        {
+          "name": "transition_off_frames",
+          "type": "u8",
+          "default": 0
+        },
+        {
+          "name": "offset",
+          "type": "i16",
+          "default": 0
+        }
+      ]
+    },
+    {
+      "name": "PathSegmentSpeed",
+      "fields": [
+        {
+          "name": "speed_mmps",
+          "type": "f32",
+          "default": 0.0
+        },
+        {
+          "name": "accel_mmps2",
+          "type": "f32",
+          "default": 0.0
+        },
+        {
+          "name": "decel_mmps2",
+          "type": "f32",
+          "default": 0.0
+        }
+      ]
+    }
+  ],
+  "packets": [
+    {
+      "name": "Connect",
+      "kind": 2,
+      "id": null,
+      "group": null,
+      "fields": []
+    },
+    {
+      "name": "Disconnect",
+      "kind": 3,
+      "id": null,
+      "group": null,
+      "fields": []
+    },
+    {
+      "name": "Ping",
+      "kind": 11,
+      "id": null,
+      "group": null,
+      "fields": [
+        {
+          "name": "time_sent_ms",
+          "type": "f64",
+          "default": 0.0
+        },
+        {
+          "name": "counter",
+          "type": "u32",
+          "default": 0
+        },
+        {
+          "name": "last",
+          "type": "u32",
+          "default": 0
+        },
+        {
+          "name": "unknown",
+          "type": "u8",
+          "default": 0
+        }
+      ]
+    },
+    {
+      "name": "Keyframe",
+      "kind": 10,
+      "id": null,
+      "group": null,
+      "fields": []
+    },
+    {
+      "name": "LightStateCenter",
+      "kind": 4,
+      "id": 3,
+      "group": "lights",
+      "fields": [
+        {
+          "name": "states",
+          "type": "array",
+          "element": {
+            "name": "LightState",
+            "type": "LightState"
+          },
+          "length": 3
+        },
+        {
+          "name": "unknown",
+          "type": "u8",
+          "default": 0
+        }
+      ]
+    },
+    {
+      "name": "CubeLights",
+      "kind": 4,
+      "id": 4,
+      "group": "objects",
+      "fields": [
+        {
+          "name": "states",
+          "type": "array",
+          "element": {
+            "name": "LightState",
+            "type": "LightState"
+          },
+          "length": 4
+        }
+      ]
+    },
+    {
+      "name": "ObjectConnect",
+      "kind": 4,
+      "id": 5,
+      "group": "objects",
+      "fields": [
+        {
+          "name": "factory_id",
+          "type": "u32",
+          "default": 0
+        },
+        {
+          "name": "connect",
+          "type": "bool",
+          "default": false
+        }
+      ]
+    },
+    {
+      "name": "StreamObjectAccel",
+      "kind": 4,
+      "id": 8,
+      "group": "objects",
+      "fields": [
+        {
+          "name": "object_id",
+          "type": "u32",
+          "default": 0
+        },
+        {
+          "name": "enable",
+          "type": "bool",
+          "default": false
+        }
+      ]
+    },
+    {
+      "name": "SetAccessoryDiscovery",
+      "kind": 4,
+      "id": 10,
+      "group": "objects",
+      "fields": [
+        {
+          "name": "enable",
+          "type": "bool",
+          "default": false
+        }
+      ]
+    },
+    {
+      "name": "SetHeadLight",
+      "kind": 4,
+      "id": 11,
+      "group": "camera",
+      "fields": [
+        {
+          "name": "enable",
+          "type": "bool",
+          "default": false
+        }
+      ]
+    },
+    {
+      "name": "SetCubeGamma",
+      "kind": 4,
+      "id": 12,
+      "group": "objects",
+      "fields": [
+        {
+          "name": "gamma",
+          "type": "u8",
+          "default": 0
+        }
+      ]
+    },
+    {
+      "name": "CubeId",
+      "kind": 4,
+      "id": 16,
+      "group": "objects",
+      "fields": [
+        {
+          "name": "object_id",
+          "type": "u32",
+          "default": 0
+        },
+        {
+          "name": "rotation_period_frames",
+          "type": "u8",
+          "default": 0
+        }
+      ]
+    },
+    {
+      "name": "LightStateSide",
+      "kind": 4,
+      "id": 17,
+      "group": "lights",
+      "fields": [
+        {
+          "name": "states",
+          "type": "array",
+          "element": {
+            "name": "LightState",
+            "type": "LightState"
+          },
+          "length": 2
+        },
+        {
+          "name": "unknown",
+          "type": "u8",
+          "default": 0
+        }
+      ]
+    },
+    {
+      "name": "Enable",
+      "kind": 4,
+      "id": 37,
+      "group": "system",
+      "fields": []
+    },
+    {
+      "name": "DriveWheels",
+      "kind": 4,
+      "id": 50,
+      "group": "motors",
+      "fields": [
+        {
+          "name": "lwheel_speed_mmps",
+          "type": "f32",
+          "default": 0.0
+        },
+        {
+          "name": "rwheel_speed_mmps",
+          "type": "f32",
+          "default": 0.0
+        },
+        {
+          "name": "lwheel_accel_mmps2",
+          "type": "f32",
+          "default": 0.0
+        },
+        {
+          "name": "rwheel_accel_mmps2",
+          "type": "f32",
+          "default": 0.0
+        }
+      ]
+    },
+    {
+      "name": "TurnInPlaceAtSpeed",
+      "kind": 4,
+      "id": 51,
+      "group": "motors",
+      "fields": [
+        {
+          "name": "wheel_speed_mmps",
+          "type": "f32",
+          "default": 0.0
+        },
+        {
+          "name": "wheel_accel_mmps2",
+          "type": "f32",
+          "default": 0.0
+        },
+        {
+          "name": "direction",
+          "type": "i16",
+          "default": 0
+        }
+      ]
+    },
+    {
+      "name": "MoveLift",
+      "kind": 4,
+      "id": 52,
+      "group": "motors",
+      "fields": [
+        {
+          "name": "speed_rad_per_sec",
+          "type": "f32",
+          "default": 0.0
+        }
+      ]
+    },
+    {
+      "name": "MoveHead",
+      "kind": 4,
+      "id": 53,
+      "group": "motors",
+      "fields": [
+        {
+          "name": "speed_rad_per_sec",
+          "type": "f32",
+          "default": 0.0
+        }
+      ]
+    },
+    {
+      "name": "SetLiftHeight",
+      "kind": 4,
+      "id": 54,
+      "group": "motors",
+      "fields": [
+        {
+          "name": "height_mm",
+          "type": "f32",
+          "default": 0.0
+        },
+        {
+          "name": "max_speed_rad_per_sec",
+          "type": "f32",
+          "default": 3.0
+        },
+        {
+          "name": "accel_rad_per_sec2",
+          "type": "f32",
+          "default": 20.0
+        },
+        {
+          "name": "duration_sec",
+          "type": "f32",
+          "default": 0.0
+        },
+        {
+          "name": "action_id",
+          "type": "u8",
+          "default": 0
+        }
+      ]
+    },
+    {
+      "name": "SetHeadAngle",
+      "kind": 4,
+      "id": 55,
+      "group": "motors",
+      "fields": [
+        {
+          "name": "angle_rad",
+          "type": "f32",
+          "default": 0.0
+        },
+        {
+          "name": "max_speed_rad_per_sec",
+          "type": "f32",
+          "default": 15.0
+        },
+        {
+          "name": "accel_rad_per_sec2",
+          "type": "f32",
+          "default": 20.0
+        },
+        {
+          "name": "duration_sec",
+          "type": "f32",
+          "default": 0.0
+        },
+        {
+          "name": "action_id",
+          "type": "u8",
+          "default": 0
+        }
+      ]
+    },
+    {
+      "name": "TurnInPlace",
+      "kind": 4,
+      "id": 57,
+      "group": "motors",
+      "fields": [
+        {
+          "name": "angle_rad",
+          "type": "f32",
+          "default": 0.0
+        },
+        {
+          "name": "speed_rad_per_sec",
+          "type": "f32",
+          "default": 0.0
+        },
+        {
+          "name": "accel_rad_per_sec2",
+          "type": "f32",
+          "default": 0.0
+        },
+        {
+          "name": "angle_tolerance_rad",
+          "type": "f32",
+          "default": 0.0
+        },
+        {
+          "name": "num_half_revolutions",
+          "type": "u16",
+          "default": 0
+        },
+        {
+          "name": "is_absolute",
+          "type": "bool",
+          "default": false
+        },
+        {
+          "name": "action_id",
+          "type": "u8",
+          "default": 0
+        }
+      ]
+    },
+    {
+      "name": "StopAllMotors",
+      "kind": 4,
+      "id": 59,
+      "group": "motors",
+      "fields": []
+    },
+    {
+      "name": "ClearPath",
+      "kind": 4,
+      "id": 60,
+      "group": "motors",
+      "fields": [
+        {
+          "name": "unknown",
+          "type": "u16",
+          "default": 0
+        }
+      ]
+    },
+    {
+      "name": "AppendPathSegLine",
+      "kind": 4,
+      "id": 61,
+      "group": "motors",
+      "fields": [
+        {
+          "name": "from_x",
+          "type": "f32",
+          "default": 0.0
+        },
+        {
+          "name": "from_y",
+          "type": "f32",
+          "default": 0.0
+        },
+        {
+          "name": "to_x",
+          "type": "f32",
+          "default": 0.0
+        },
+        {
+          "name": "to_y",
+          "type": "f32",
+          "default": 0.0
+        },
+        {
+          "name": "speed_mmps",
+          "type": "f32",
+          "default": 0.0
+        },
+        {
+          "name": "accel_mmps2",
+          "type": "f32",
+          "default": 0.0
+        },
+        {
+          "name": "decel_mmps2",
+          "type": "f32",
+          "default": 0.0
+        }
+      ]
+    },
+    {
+      "name": "AppendPathSegArc",
+      "kind": 4,
+      "id": 62,
+      "group": "motors",
+      "fields": [
+        {
+          "name": "center_x",
+          "type": "f32",
+          "default": 0.0
+        },
+        {
+          "name": "center_y",
+          "type": "f32",
+          "default": 0.0
+        },
+        {
+          "name": "radius_mm",
+          "type": "f32",
+          "default": 0.0
+        },
+        {
+          "name": "start_angle_rad",
+          "type": "f32",
+          "default": 0.0
+        },
+        {
+          "name": "sweep_rad",
+          "type": "f32",
+          "default": 0.0
+        },
+        {
+          "name": "speed_mmps",
+          "type": "f32",
+          "default": 0.0
+        },
+        {
+          "name": "accel_mmps2",
+          "type": "f32",
+          "default": 0.0
+        },
+        {
+          "name": "decel_mmps2",
+          "type": "f32",
+          "default": 0.0
+        }
+      ]
+    },
+    {
+      "name": "AppendPathSegPointTurn",
+      "kind": 4,
+      "id": 63,
+      "group": "motors",
+      "fields": [
+        {
+          "name": "x",
+          "type": "f32",
+          "default": 0.0
+        },
+        {
+          "name": "y",
+          "type": "f32",
+          "default": 0.0
+        },
+        {
+          "name": "angle_rad",
+          "type": "f32",
+          "default": 0.0
+        },
+        {
+          "name": "angle_tolerance_rad",
+          "type": "f32",
+          "default": 0.0
+        },
+        {
+          "name": "speed_mmps",
+          "type": "f32",
+          "default": 0.0
+        },
+        {
+          "name": "accel_mmps2",
+          "type": "f32",
+          "default": 0.0
+        },
+        {
+          "name": "decel_mmps2",
+          "type": "f32",
+          "default": 0.0
+        },
+        {
+          "name": "use_shortest_direction",
+          "type": "bool",
+          "default": false
+        }
+      ]
+    },
+    {
+      "name": "TrimPath",
+      "kind": 4,
+      "id": 64,
+      "group": "motors",
+      "fields": [
+        {
+          "name": "head",
+          "type": "u8",
+          "default": 0
+        },
+        {
+          "name": "tail",
+          "type": "u8",
+          "default": 0
+        }
+      ]
+    },
+    {
+      "name": "ExecutePath",
+      "kind": 4,
+      "id": 65,
+      "group": "motors",
+      "fields": [
+        {
+          "name": "event_id",
+          "type": "u16",
+          "default": 0
+        },
+        {
+          "name": "unknown",
+          "type": "bool",
+          "default": false
+        }
+      ]
+    },
+    {
+      "name": "DockWithObject",
+      "kind": 4,
+      "id": 66,
+      "group": "docking",
+      "fields": [
+        {
+          "name": "reserved",
+          "type": "u32",
+          "default": 0
+        },
+        {
+          "name": "speed_mmps",
+          "type": "f32",
+          "default": 60.0
+        },
+        {
+          "name": "accel_mmps2",
+          "type": "f32",
+          "default": 200.0
+        },
+        {
+          "name": "decel_mmps2",
+          "type": "f32",
+          "default": 500.0
+        },
+        {
+          "name": "action",
+          "type": "DockAction",
+          "default": 0
+        },
+        {
+          "name": "do_lift_load_check",
+          "type": "bool",
+          "default": false
+        },
+        {
+          "name": "num_retries",
+          "type": "u8",
+          "default": 0
+        },
+        {
+          "name": "docking_method",
+          "type": "DockingMethod",
+          "default": 0
+        },
+        {
+          "name": "back_up_while_lifting_cube",
+          "type": "bool",
+          "default": false
+        }
+      ]
+    },
+    {
+      "name": "AbortDocking",
+      "kind": 4,
+      "id": 67,
+      "group": "docking",
+      "fields": []
+    },
+    {
+      "name": "SetOrigin",
+      "kind": 4,
+      "id": 69,
+      "group": "localization",
+      "fields": [
+        {
+          "name": "timestamp",
+          "type": "u32",
+          "default": 0
+        },
+        {
+          "name": "pose_frame_id",
+          "type": "u32",
+          "default": 0
+        },
+        {
+          "name": "pose_origin_id",
+          "type": "u32",
+          "default": 1
+        },
+        {
+          "name": "pose_x",
+          "type": "f32",
+          "default": 0.0
+        },
+        {
+          "name": "pose_y",
+          "type": "f32",
+          "default": 0.0
+        },
+        {
+          "name": "pose_angle_rad",
+          "type": "f32",
+          "default": -0.0
+        }
+      ]
+    },
+    {
+      "name": "DockingErrorSignal",
+      "kind": 4,
+      "id": 72,
+      "group": "docking",
+      "fields": [
+        {
+          "name": "timestamp",
+          "type": "u32",
+          "default": 0
+        },
+        {
+          "name": "x_dist_err_mm",
+          "type": "f32",
+          "default": 0.0
+        },
+        {
+          "name": "y_hor_err_mm",
+          "type": "f32",
+          "default": 0.0
+        },
+        {
+          "name": "z_height_mm",
+          "type": "f32",
+          "default": 0.0
+        },
+        {
+          "name": "angle_err_rad",
+          "type": "f32",
+          "default": 0.0
+        },
+        {
+          "name": "is_approximate",
+          "type": "bool",
+          "default": false
+        },
+        {
+          "name": "did_tracking_succeed",
+          "type": "bool",
+          "default": false
+        }
+      ]
+    },
+    {
+      "name": "SetCarryState",
+      "kind": 4,
+      "id": 73,
+      "group": "docking",
+      "fields": [
+        {
+          "name": "state",
+          "type": "CarryState",
+          "default": 0
+        }
+      ]
+    },
+    {
+      "name": "SyncTime",
+      "kind": 4,
+      "id": 75,
+      "group": "system",
+      "fields": [
+        {
+          "name": "timestamp",
+          "type": "u32",
+          "default": 0
+        },
+        {
+          "name": "unknown",
+          "type": "u32",
+          "default": 0
+        }
+      ]
+    },
+    {
+      "name": "EnableCamera",
+      "kind": 4,
+      "id": 76,
+      "group": "camera",
+      "fields": [
+        {
+          "name": "image_send_mode",
+          "type": "ImageSendMode",
+          "default": 1
+        },
+        {
+          "name": "image_resolution",
+          "type": "ImageResolution",
+          "default": 4
+        }
+      ]
+    },
+    {
+      "name": "CheckLiftLoad",
+      "kind": 4,
+      "id": 79,
+      "group": "docking",
+      "fields": []
+    },
+    {
+      "name": "SetCameraParams",
+      "kind": 4,
+      "id": 87,
+      "group": "camera",
+      "fields": [
+        {
+          "name": "gain",
+          "type": "f32",
+          "default": 0.0
+        },
+        {
+          "name": "exposure_ms",
+          "type": "u16",
+          "default": 0
+        },
+        {
+          "name": "auto_exposure_enabled",
+          "type": "bool",
+          "default": false
+        }
+      ]
+    },
+    {
+      "name": "StartMotorCalibration",
+      "kind": 4,
+      "id": 88,
+      "group": "motors",
+      "fields": [
+        {
+          "name": "head",
+          "type": "bool",
+          "default": false
+        },
+        {
+          "name": "lift",
+          "type": "bool",
+          "default": false
+        }
+      ]
+    },
+    {
+      "name": "EnableStopOnCliff",
+      "kind": 4,
+      "id": 96,
+      "group": "motors",
+      "fields": [
+        {
+          "name": "enable",
+          "type": "bool",
+          "default": false
+        }
+      ]
+    },
+    {
+      "name": "SetRobotVolume",
+      "kind": 4,
+      "id": 100,
+      "group": "audio",
+      "fields": [
+        {
+          "name": "level",
+          "type": "u16",
+          "default": 0
+        }
+      ]
+    },
+    {
+      "name": "EnableColorImages",
+      "kind": 4,
+      "id": 102,
+      "group": "camera",
+      "fields": [
+        {
+          "name": "enable",
+          "type": "bool",
+          "default": false
+        }
+      ]
+    },
+    {
+      "name": "NvStorageOp",
+      "kind": 4,
+      "id": 129,
+      "group": "nv",
+      "fields": [
+        {
+          "name": "tag",
+          "type": "NvEntryTag",
+          "default": 4294967295
+        },
+        {
+          "name": "length",
+          "type": "i32",
+          "default": 0
+        },
+        {
+          "name": "op",
+          "type": "NvOperation",
+          "default": 0
+        },
+        {
+          "name": "unknown",
+          "type": "u8",
+          "default": 0
+        },
+        {
+          "name": "data",
+          "type": "vec",
+          "element": {
+            "name": null,
+            "type": "u8",
+            "default": 0
+          },
+          "width": 2
+        }
+      ]
+    },
+    {
+      "name": "AbortAnimation",
+      "kind": 4,
+      "id": 141,
+      "group": "anim",
+      "fields": []
+    },
+    {
+      "name": "OutputAudio",
+      "kind": 4,
+      "id": 142,
+      "group": "audio",
+      "fields": [
+        {
+          "name": "samples",
+          "type": "array",
+          "element": {
+            "name": null,
+            "type": "u8",
+            "default": 0
+          },
+          "length": 744
+        }
+      ]
+    },
+    {
+      "name": "OutputSilence",
+      "kind": 4,
+      "id": 143,
+      "group": "audio",
+      "fields": []
+    },
+    {
+      "name": "RecordHeading",
+      "kind": 4,
+      "id": 145,
+      "group": "anim",
+      "fields": []
+    },
+    {
+      "name": "TurnToRecordedHeading",
+      "kind": 4,
+      "id": 146,
+      "group": "anim",
+      "fields": []
+    },
+    {
+      "name": "AnimHead",
+      "kind": 4,
+      "id": 147,
+      "group": "anim",
+      "fields": [
+        {
+          "name": "duration_ms",
+          "type": "u16",
+          "default": 0
+        },
+        {
+          "name": "angle_deg",
+          "type": "i8",
+          "default": 0
+        }
+      ]
+    },
+    {
+      "name": "AnimLift",
+      "kind": 4,
+      "id": 148,
+      "group": "anim",
+      "fields": [
+        {
+          "name": "duration_ms",
+          "type": "u16",
+          "default": 0
+        },
+        {
+          "name": "height_mm",
+          "type": "u8",
+          "default": 0
+        }
+      ]
+    },
+    {
+      "name": "AnimEvent",
+      "kind": 4,
+      "id": 149,
+      "group": "anim",
+      "fields": [
+        {
+          "name": "event_id",
+          "type": "AnimEventType",
+          "default": 0
+        }
+      ]
+    },
+    {
+      "name": "DisplayImage",
+      "kind": 4,
+      "id": 151,
+      "group": "display",
+      "fields": [
+        {
+          "name": "image",
+          "type": "vec",
+          "element": {
+            "name": null,
+            "type": "u8",
+            "default": 0
+          },
+          "width": 2
+        }
+      ]
+    },
+    {
+      "name": "AnimBackpackLights",
+      "kind": 4,
+      "id": 152,
+      "group": "anim",
+      "fields": [
+        {
+          "name": "colors",
+          "type": "array",
+          "element": {
+            "name": null,
+            "type": "u16",
+            "default": 0
+          },
+          "length": 5
+        }
+      ]
+    },
+    {
+      "name": "AnimBody",
+      "kind": 4,
+      "id": 153,
+      "group": "anim",
+      "fields": [
+        {
+          "name": "speed",
+          "type": "i16",
+          "default": 0
+        },
+        {
+          "name": "curvature_radius_mm",
+          "type": "i16",
+          "default": 32767
+        }
+      ]
+    },
+    {
+      "name": "EndAnimation",
+      "kind": 4,
+      "id": 154,
+      "group": "anim",
+      "fields": []
+    },
+    {
+      "name": "StartAnimation",
+      "kind": 4,
+      "id": 155,
+      "group": "anim",
+      "fields": [
+        {
+          "name": "anim_id",
+          "type": "u8",
+          "default": 0
+        }
+      ]
+    },
+    {
+      "name": "EnableAnimationState",
+      "kind": 4,
+      "id": 159,
+      "group": "system",
+      "fields": []
+    },
+    {
+      "name": "ShutdownRobot",
+      "kind": 4,
+      "id": 169,
+      "group": "system",
+      "fields": []
+    },
+    {
+      "name": "WifiOff",
+      "kind": 4,
+      "id": 174,
+      "group": "system",
+      "fields": [
+        {
+          "name": "enable",
+          "type": "bool",
+          "default": false
+        }
+      ]
+    },
+    {
+      "name": "FirmwareUpdate",
+      "kind": 4,
+      "id": 175,
+      "group": "firmware",
+      "fields": [
+        {
+          "name": "chunk_id",
+          "type": "u16",
+          "default": 0
+        },
+        {
+          "name": "data",
+          "type": "array",
+          "element": {
+            "name": null,
+            "type": "u8",
+            "default": 0
+          },
+          "length": 1024
+        }
+      ]
+    },
+    {
+      "name": "DebugData",
+      "kind": 4,
+      "id": 176,
+      "group": "debug",
+      "fields": [
+        {
+          "name": "format_id",
+          "type": "u16",
+          "default": 0
+        },
+        {
+          "name": "unused",
+          "type": "u16",
+          "default": 0
+        },
+        {
+          "name": "name_id",
+          "type": "u16",
+          "default": 0
+        },
+        {
+          "name": "level",
+          "type": "i8",
+          "default": 0
+        },
+        {
+          "name": "args",
+          "type": "vec",
+          "element": {
+            "name": null,
+            "type": "u32",
+            "default": 0
+          },
+          "width": 1
+        }
+      ]
+    },
+    {
+      "name": "ObjectMoved",
+      "kind": 4,
+      "id": 180,
+      "group": "objects",
+      "fields": [
+        {
+          "name": "timestamp",
+          "type": "u32",
+          "default": 0
+        },
+        {
+          "name": "object_id",
+          "type": "u32",
+          "default": 0
+        },
+        {
+          "name": "active_accel_x",
+          "type": "f32",
+          "default": 0.0
+        },
+        {
+          "name": "active_accel_y",
+          "type": "f32",
+          "default": 0.0
+        },
+        {
+          "name": "active_accel_z",
+          "type": "f32",
+          "default": 0.0
+        },
+        {
+          "name": "axis_of_accel",
+          "type": "UpAxis",
+          "default": 7
+        }
+      ]
+    },
+    {
+      "name": "ObjectStoppedMoving",
+      "kind": 4,
+      "id": 181,
+      "group": "objects",
+      "fields": [
+        {
+          "name": "timestamp",
+          "type": "u32",
+          "default": 0
+        },
+        {
+          "name": "object_id",
+          "type": "u32",
+          "default": 0
+        }
+      ]
+    },
+    {
+      "name": "ObjectTapped",
+      "kind": 4,
+      "id": 182,
+      "group": "objects",
+      "fields": [
+        {
+          "name": "timestamp",
+          "type": "u32",
+          "default": 0
+        },
+        {
+          "name": "object_id",
+          "type": "u32",
+          "default": 0
+        },
+        {
+          "name": "num_taps",
+          "type": "u8",
+          "default": 0
+        },
+        {
+          "name": "tap_time",
+          "type": "u8",
+          "default": 0
+        },
+        {
+          "name": "tap_neg",
+          "type": "i8",
+          "default": 0
+        },
+        {
+          "name": "tap_pos",
+          "type": "i8",
+          "default": 0
+        }
+      ]
+    },
+    {
+      "name": "PickAndPlaceResult",
+      "kind": 4,
+      "id": 184,
+      "group": "docking",
+      "fields": [
+        {
+          "name": "timestamp",
+          "type": "u32",
+          "default": 0
+        },
+        {
+          "name": "did_succeed",
+          "type": "bool",
+          "default": false
+        },
+        {
+          "name": "result",
+          "type": "DockingResult",
+          "default": 0
+        },
+        {
+          "name": "block_status",
+          "type": "u8",
+          "default": 0
+        }
+      ]
+    },
+    {
+      "name": "ObjectTapFiltered",
+      "kind": 4,
+      "id": 185,
+      "group": "objects",
+      "fields": [
+        {
+          "name": "timestamp",
+          "type": "u32",
+          "default": 0
+        },
+        {
+          "name": "object_id",
+          "type": "u32",
+          "default": 0
+        },
+        {
+          "name": "time",
+          "type": "u8",
+          "default": 0
+        },
+        {
+          "name": "intensity",
+          "type": "u8",
+          "default": 0
+        }
+      ]
+    },
+    {
+      "name": "AcknowledgeAction",
+      "kind": 4,
+      "id": 196,
+      "group": "motors",
+      "fields": [
+        {
+          "name": "action_id",
+          "type": "u8",
+          "default": 0
+        }
+      ]
+    },
+    {
+      "name": "RobotDelocalized",
+      "kind": 4,
+      "id": 194,
+      "group": "localization",
+      "fields": []
+    },
+    {
+      "name": "RobotPoked",
+      "kind": 4,
+      "id": 195,
+      "group": "localization",
+      "fields": []
+    },
+    {
+      "name": "MovingLiftPostDock",
+      "kind": 4,
+      "id": 197,
+      "group": "docking",
+      "fields": [
+        {
+          "name": "value",
+          "type": "u8",
+          "default": 0
+        }
+      ]
+    },
+    {
+      "name": "PathFollowingEvent",
+      "kind": 4,
+      "id": 198,
+      "group": "motors",
+      "fields": [
+        {
+          "name": "event_id",
+          "type": "u16",
+          "default": 0
+        },
+        {
+          "name": "event_type",
+          "type": "PathEventType",
+          "default": 0
+        }
+      ]
+    },
+    {
+      "name": "HardwareInfo",
+      "kind": 4,
+      "id": 201,
+      "group": "system",
+      "fields": [
+        {
+          "name": "serial_number_head",
+          "type": "u32",
+          "default": 0
+        },
+        {
+          "name": "hw_version",
+          "type": "u16",
+          "default": 0
+        }
+      ]
+    },
+    {
+      "name": "AnimationStarted",
+      "kind": 4,
+      "id": 202,
+      "group": "anim",
+      "fields": [
+        {
+          "name": "anim_id",
+          "type": "u8",
+          "default": 0
+        }
+      ]
+    },
+    {
+      "name": "AnimationEnded",
+      "kind": 4,
+      "id": 203,
+      "group": "anim",
+      "fields": [
+        {
+          "name": "anim_id",
+          "type": "u8",
+          "default": 0
+        }
+      ]
+    },
+    {
+      "name": "NvStorageOpResult",
+      "kind": 4,
+      "id": 205,
+      "group": "nv",
+      "fields": [
+        {
+          "name": "tag",
+          "type": "NvEntryTag",
+          "default": 4294967295
+        },
+        {
+          "name": "length",
+          "type": "i32",
+          "default": 0
+        },
+        {
+          "name": "op",
+          "type": "NvOperation",
+          "default": 0
+        },
+        {
+          "name": "result",
+          "type": "NvResult",
+          "default": 0
+        },
+        {
+          "name": "data",
+          "type": "vec",
+          "element": {
+            "name": null,
+            "type": "u8",
+            "default": 0
+          },
+          "width": 2
+        }
+      ]
+    },
+    {
+      "name": "ObjectPowerLevel",
+      "kind": 4,
+      "id": 206,
+      "group": "objects",
+      "fields": [
+        {
+          "name": "object_id",
+          "type": "u32",
+          "default": 0
+        },
+        {
+          "name": "missed_packets",
+          "type": "u32",
+          "default": 0
+        },
+        {
+          "name": "battery_level",
+          "type": "u8",
+          "default": 0
+        }
+      ]
+    },
+    {
+      "name": "ObjectConnectionState",
+      "kind": 4,
+      "id": 208,
+      "group": "objects",
+      "fields": [
+        {
+          "name": "object_id",
+          "type": "u32",
+          "default": 0
+        },
+        {
+          "name": "factory_id",
+          "type": "u32",
+          "default": 0
+        },
+        {
+          "name": "object_type",
+          "type": "ObjectType",
+          "default": -1
+        },
+        {
+          "name": "connected",
+          "type": "bool",
+          "default": false
+        }
+      ]
+    },
+    {
+      "name": "MotorCalibration",
+      "kind": 4,
+      "id": 209,
+      "group": "motors",
+      "fields": [
+        {
+          "name": "motor_id",
+          "type": "MotorID",
+          "default": 0
+        },
+        {
+          "name": "calib_started",
+          "type": "bool",
+          "default": false
+        },
+        {
+          "name": "auto_started",
+          "type": "bool",
+          "default": false
+        }
+      ]
+    },
+    {
+      "name": "DockingStatus",
+      "kind": 4,
+      "id": 211,
+      "group": "docking",
+      "fields": [
+        {
+          "name": "timestamp",
+          "type": "u32",
+          "default": 0
+        },
+        {
+          "name": "status",
+          "type": "u8",
+          "default": 0
+        }
+      ]
+    },
+    {
+      "name": "AnimationEvent",
+      "kind": 4,
+      "id": 213,
+      "group": "anim",
+      "fields": [
+        {
+          "name": "timestamp",
+          "type": "u32",
+          "default": 0
+        },
+        {
+          "name": "anim_id",
+          "type": "u8",
+          "default": 0
+        },
+        {
+          "name": "event_id",
+          "type": "AnimEventType",
+          "default": 0
+        }
+      ]
+    },
+    {
+      "name": "ObjectUpAxisChanged",
+      "kind": 4,
+      "id": 215,
+      "group": "objects",
+      "fields": [
+        {
+          "name": "timestamp",
+          "type": "u32",
+          "default": 0
+        },
+        {
+          "name": "object_id",
+          "type": "u32",
+          "default": 0
+        },
+        {
+          "name": "axis",
+          "type": "UpAxis",
+          "default": 7
+        }
+      ]
+    },
+    {
+      "name": "LiftLoad",
+      "kind": 4,
+      "id": 218,
+      "group": "docking",
+      "fields": [
+        {
+          "name": "has_load",
+          "type": "bool",
+          "default": false
+        }
+      ]
+    },
+    {
+      "name": "ButtonPressed",
+      "kind": 4,
+      "id": 219,
+      "group": "system",
+      "fields": [
+        {
+          "name": "pressed",
+          "type": "bool",
+          "default": false
+        }
+      ]
+    },
+    {
+      "name": "FallingStarted",
+      "kind": 4,
+      "id": 221,
+      "group": "localization",
+      "fields": [
+        {
+          "name": "unknown",
+          "type": "u32",
+          "default": 0
+        }
+      ]
+    },
+    {
+      "name": "FallingStopped",
+      "kind": 4,
+      "id": 222,
+      "group": "localization",
+      "fields": [
+        {
+          "name": "unknown",
+          "type": "u32",
+          "default": 0
+        },
+        {
+          "name": "duration_ms",
+          "type": "u32",
+          "default": 0
+        },
+        {
+          "name": "impact_intensity",
+          "type": "f32",
+          "default": 0.0
+        }
+      ]
+    },
+    {
+      "name": "BodyInfo",
+      "kind": 4,
+      "id": 237,
+      "group": "system",
+      "fields": [
+        {
+          "name": "serial_number",
+          "type": "u32",
+          "default": 0
+        },
+        {
+          "name": "body_hw_version",
+          "type": "u32",
+          "default": 0
+        },
+        {
+          "name": "body_color",
+          "type": "BodyColor",
+          "default": -1
+        }
+      ]
+    },
+    {
+      "name": "FirmwareSignature",
+      "kind": 4,
+      "id": 238,
+      "group": "system",
+      "fields": [
+        {
+          "name": "robot_id",
+          "type": "u16",
+          "default": 0
+        },
+        {
+          "name": "signature",
+          "type": "string",
+          "default": "",
+          "width": 2
+        }
+      ]
+    },
+    {
+      "name": "FirmwareUpdateResult",
+      "kind": 4,
+      "id": 239,
+      "group": "firmware",
+      "fields": [
+        {
+          "name": "byte_count",
+          "type": "u32",
+          "default": 0
+        },
+        {
+          "name": "chunk_id",
+          "type": "u16",
+          "default": 0
+        },
+        {
+          "name": "status",
+          "type": "u8",
+          "default": 0
+        }
+      ]
+    },
+    {
+      "name": "RobotState",
+      "kind": 5,
+      "id": 240,
+      "group": "state",
+      "fields": [
+        {
+          "name": "timestamp",
+          "type": "u32",
+          "default": 0
+        },
+        {
+          "name": "pose_frame_id",
+          "type": "u32",
+          "default": 0
+        },
+        {
+          "name": "pose_origin_id",
+          "type": "u32",
+          "default": 0
+        },
+        {
+          "name": "pose_x",
+          "type": "f32",
+          "default": 0.0
+        },
+        {
+          "name": "pose_y",
+          "type": "f32",
+          "default": 0.0
+        },
+        {
+          "name": "pose_z",
+          "type": "f32",
+          "default": 0.0
+        },
+        {
+          "name": "pose_angle_rad",
+          "type": "f32",
+          "default": 0.0
+        },
+        {
+          "name": "pose_pitch_rad",
+          "type": "f32",
+          "default": 0.0
+        },
+        {
+          "name": "lwheel_speed_mmps",
+          "type": "f32",
+          "default": 0.0
+        },
+        {
+          "name": "rwheel_speed_mmps",
+          "type": "f32",
+          "default": 0.0
+        },
+        {
+          "name": "head_angle_rad",
+          "type": "f32",
+          "default": 0.0
+        },
+        {
+          "name": "lift_height_rad",
+          "type": "f32",
+          "default": 0.0
+        },
+        {
+          "name": "accel_x",
+          "type": "f32",
+          "default": 0.0
+        },
+        {
+          "name": "accel_y",
+          "type": "f32",
+          "default": 0.0
+        },
+        {
+          "name": "accel_z",
+          "type": "f32",
+          "default": 0.0
+        },
+        {
+          "name": "gyro_x",
+          "type": "f32",
+          "default": 0.0
+        },
+        {
+          "name": "gyro_y",
+          "type": "f32",
+          "default": 0.0
+        },
+        {
+          "name": "gyro_z",
+          "type": "f32",
+          "default": 0.0
+        },
+        {
+          "name": "battery_voltage",
+          "type": "f32",
+          "default": 0.0
+        },
+        {
+          "name": "status",
+          "type": "u32",
+          "default": 0
+        },
+        {
+          "name": "cliff_data_raw",
+          "type": "array",
+          "element": {
+            "name": null,
+            "type": "u16",
+            "default": 0
+          },
+          "length": 4
+        },
+        {
+          "name": "backpack_touch_sensor_raw",
+          "type": "u16",
+          "default": 0
+        },
+        {
+          "name": "curr_path_segment",
+          "type": "u8",
+          "default": 0
+        }
+      ]
+    },
+    {
+      "name": "AnimationState",
+      "kind": 5,
+      "id": 241,
+      "group": "state",
+      "fields": [
+        {
+          "name": "timestamp",
+          "type": "u32",
+          "default": 0
+        },
+        {
+          "name": "num_anim_bytes_played",
+          "type": "i32",
+          "default": 0
+        },
+        {
+          "name": "num_audio_frames_played",
+          "type": "i32",
+          "default": 0
+        },
+        {
+          "name": "enabled_anim_tracks",
+          "type": "u8",
+          "default": 0
+        },
+        {
+          "name": "tag",
+          "type": "u8",
+          "default": 0
+        },
+        {
+          "name": "client_drop_count",
+          "type": "u8",
+          "default": 0
+        }
+      ]
+    },
+    {
+      "name": "ImageChunk",
+      "kind": 5,
+      "id": 242,
+      "group": "state",
+      "fields": [
+        {
+          "name": "frame_timestamp",
+          "type": "u32",
+          "default": 0
+        },
+        {
+          "name": "image_id",
+          "type": "u32",
+          "default": 0
+        },
+        {
+          "name": "chunk_debug",
+          "type": "u32",
+          "default": 0
+        },
+        {
+          "name": "image_encoding",
+          "type": "ImageEncoding",
+          "default": 0
+        },
+        {
+          "name": "image_resolution",
+          "type": "ImageResolution",
+          "default": 0
+        },
+        {
+          "name": "image_chunk_count",
+          "type": "u8",
+          "default": 0
+        },
+        {
+          "name": "chunk_id",
+          "type": "u8",
+          "default": 0
+        },
+        {
+          "name": "status",
+          "type": "u16",
+          "default": 0
+        },
+        {
+          "name": "data",
+          "type": "vec",
+          "element": {
+            "name": null,
+            "type": "u8",
+            "default": 0
+          },
+          "width": 2
+        }
+      ]
+    },
+    {
+      "name": "ObjectAvailable",
+      "kind": 5,
+      "id": 243,
+      "group": "state",
+      "fields": [
+        {
+          "name": "factory_id",
+          "type": "u32",
+          "default": 0
+        },
+        {
+          "name": "object_type",
+          "type": "ObjectType",
+          "default": -1
+        },
+        {
+          "name": "rssi",
+          "type": "i8",
+          "default": 0
+        }
+      ]
+    },
+    {
+      "name": "ImageImuData",
+      "kind": 5,
+      "id": 244,
+      "group": "state",
+      "fields": [
+        {
+          "name": "image_id",
+          "type": "u32",
+          "default": 0
+        },
+        {
+          "name": "rate_x",
+          "type": "f32",
+          "default": 0.0
+        },
+        {
+          "name": "rate_y",
+          "type": "f32",
+          "default": 0.0
+        },
+        {
+          "name": "rate_z",
+          "type": "f32",
+          "default": 0.0
+        },
+        {
+          "name": "line_2_number",
+          "type": "u8",
+          "default": 0
+        }
+      ]
+    },
+    {
+      "name": "ObjectAccel",
+      "kind": 5,
+      "id": 245,
+      "group": "state",
+      "fields": [
+        {
+          "name": "timestamp",
+          "type": "u32",
+          "default": 0
+        },
+        {
+          "name": "object_id",
+          "type": "u32",
+          "default": 0
+        },
+        {
+          "name": "accel_x",
+          "type": "f32",
+          "default": 0.0
+        },
+        {
+          "name": "accel_y",
+          "type": "f32",
+          "default": 0.0
+        },
+        {
+          "name": "accel_z",
+          "type": "f32",
+          "default": 0.0
+        }
+      ]
+    },
+    {
+      "name": "AdjustTimestamp",
+      "kind": 4,
+      "id": 1,
+      "group": "system",
+      "fields": [
+        {
+          "name": "timestamp",
+          "type": "u32",
+          "default": 0
+        }
+      ]
+    },
+    {
+      "name": "BackpackSetLayer",
+      "kind": 4,
+      "id": 2,
+      "group": "lights",
+      "fields": [
+        {
+          "name": "layer",
+          "type": "u8",
+          "default": 0
+        }
+      ]
+    },
+    {
+      "name": "KillBodyCode",
+      "kind": 4,
+      "id": 6,
+      "group": "factory",
+      "fields": []
+    },
+    {
+      "name": "SetBodyRadioMode",
+      "kind": 4,
+      "id": 7,
+      "group": "factory",
+      "fields": [
+        {
+          "name": "radio_mode",
+          "type": "u8",
+          "default": 0
+        },
+        {
+          "name": "wifi_channel",
+          "type": "u8",
+          "default": 0
+        }
+      ]
+    },
+    {
+      "name": "ReadBodyStorage",
+      "kind": 4,
+      "id": 14,
+      "group": "factory",
+      "fields": [
+        {
+          "name": "unknown0",
+          "type": "u8",
+          "default": 0
+        },
+        {
+          "name": "unknown1",
+          "type": "u8",
+          "default": 0
+        }
+      ]
+    },
+    {
+      "name": "SendDTMCommand",
+      "kind": 4,
+      "id": 18,
+      "group": "factory",
+      "fields": [
+        {
+          "name": "unknown0",
+          "type": "u32",
+          "default": 0
+        },
+        {
+          "name": "unknown1",
+          "type": "i32",
+          "default": 0
+        },
+        {
+          "name": "unknown2",
+          "type": "i32",
+          "default": 0
+        },
+        {
+          "name": "unknown3",
+          "type": "i32",
+          "default": 0
+        }
+      ]
+    },
+    {
+      "name": "GetBodySerialNumber",
+      "kind": 4,
+      "id": 36,
+      "group": "factory",
+      "fields": []
+    },
+    {
+      "name": "HeadAngleUpdate",
+      "kind": 4,
+      "id": 56,
+      "group": "motors",
+      "fields": [
+        {
+          "name": "angle_rad",
+          "type": "f32",
+          "default": 0.0
+        }
+      ]
+    },
+    {
+      "name": "TurnInPlaceAtAngularSpeed",
+      "kind": 4,
+      "id": 58,
+      "group": "motors",
+      "fields": [
+        {
+          "name": "speed_rad_per_sec",
+          "type": "f32",
+          "default": 0.0
+        },
+        {
+          "name": "accel_rad_per_sec2",
+          "type": "f32",
+          "default": 0.0
+        }
+      ]
+    },
+    {
+      "name": "PlaceObjectOnGround",
+      "kind": 4,
+      "id": 68,
+      "group": "docking",
+      "fields": [
+        {
+          "name": "unknown0",
+          "type": "f32",
+          "default": 0.0
+        },
+        {
+          "name": "unknown1",
+          "type": "f32",
+          "default": 0.0
+        },
+        {
+          "name": "unknown2",
+          "type": "f32",
+          "default": 0.0
+        },
+        {
+          "name": "unknown3",
+          "type": "f32",
+          "default": 0.0
+        },
+        {
+          "name": "unknown4",
+          "type": "f32",
+          "default": 0.0
+        },
+        {
+          "name": "unknown5",
+          "type": "f32",
+          "default": 0.0
+        },
+        {
+          "name": "unknown6",
+          "type": "bool",
+          "default": false
+        }
+      ]
+    },
+    {
+      "name": "StartControllerTestMode",
+      "kind": 4,
+      "id": 70,
+      "group": "factory",
+      "fields": [
+        {
+          "name": "p1",
+          "type": "i32",
+          "default": 0
+        },
+        {
+          "name": "p2",
+          "type": "i32",
+          "default": 0
+        },
+        {
+          "name": "p3",
+          "type": "i32",
+          "default": 0
+        },
+        {
+          "name": "mode",
+          "type": "u8",
+          "default": 0
+        }
+      ]
+    },
+    {
+      "name": "ControllerGains",
+      "kind": 4,
+      "id": 71,
+      "group": "factory",
+      "fields": [
+        {
+          "name": "kp",
+          "type": "f32",
+          "default": 0.0
+        },
+        {
+          "name": "ki",
+          "type": "f32",
+          "default": 0.0
+        },
+        {
+          "name": "kd",
+          "type": "f32",
+          "default": 0.0
+        },
+        {
+          "name": "max_integral_error",
+          "type": "f32",
+          "default": 0.0
+        },
+        {
+          "name": "controller",
+          "type": "u8",
+          "default": 0
+        }
+      ]
+    },
+    {
+      "name": "IMURequest",
+      "kind": 4,
+      "id": 74,
+      "group": "system",
+      "fields": [
+        {
+          "name": "length_ms",
+          "type": "u32",
+          "default": 0
+        }
+      ]
+    },
+    {
+      "name": "ObjectBeingCarried",
+      "kind": 4,
+      "id": 78,
+      "group": "localization",
+      "fields": [
+        {
+          "name": "object_id",
+          "type": "u32",
+          "default": 0
+        },
+        {
+          "name": "carried",
+          "type": "bool",
+          "default": false
+        }
+      ]
+    },
+    {
+      "name": "EnableMotorPower",
+      "kind": 4,
+      "id": 80,
+      "group": "motors",
+      "fields": [
+        {
+          "name": "motor_id",
+          "type": "MotorID",
+          "default": 0
+        },
+        {
+          "name": "enable",
+          "type": "bool",
+          "default": false
+        }
+      ]
+    },
+    {
+      "name": "SetMotionModelParams",
+      "kind": 4,
+      "id": 81,
+      "group": "motors",
+      "fields": [
+        {
+          "name": "slip_factor",
+          "type": "f32",
+          "default": 0.0
+        }
+      ]
+    },
+    {
+      "name": "EnterSleepMode",
+      "kind": 4,
+      "id": 82,
+      "group": "system",
+      "fields": []
+    },
+    {
+      "name": "PowerState",
+      "kind": 4,
+      "id": 83,
+      "group": "system",
+      "fields": [
+        {
+          "name": "v_bat_fixed",
+          "type": "i32",
+          "default": 0
+        },
+        {
+          "name": "v_ext_fixed",
+          "type": "i32",
+          "default": 0
+        },
+        {
+          "name": "unused",
+          "type": "i32",
+          "default": 0
+        },
+        {
+          "name": "battery_level",
+          "type": "u8",
+          "default": 0
+        },
+        {
+          "name": "on_charger",
+          "type": "bool",
+          "default": false
+        },
+        {
+          "name": "is_charging",
+          "type": "bool",
+          "default": false
+        },
+        {
+          "name": "operating_mode",
+          "type": "u8",
+          "default": 0
+        },
+        {
+          "name": "charger_oos",
+          "type": "bool",
+          "default": false
+        }
+      ]
+    },
+    {
+      "name": "SetCliffDetectThreshold",
+      "kind": 4,
+      "id": 84,
+      "group": "system",
+      "fields": [
+        {
+          "name": "threshold",
+          "type": "u16",
+          "default": 0
+        }
+      ]
+    },
+    {
+      "name": "EnableReadToolCodeMode",
+      "kind": 4,
+      "id": 85,
+      "group": "docking",
+      "fields": [
+        {
+          "name": "unknown0",
+          "type": "f32",
+          "default": 0.0
+        },
+        {
+          "name": "unknown1",
+          "type": "f32",
+          "default": 0.0
+        },
+        {
+          "name": "unknown2",
+          "type": "bool",
+          "default": false
+        }
+      ]
+    },
+    {
+      "name": "RollActionParams",
+      "kind": 4,
+      "id": 89,
+      "group": "docking",
+      "fields": [
+        {
+          "name": "lift_height_mm",
+          "type": "f32",
+          "default": 0.0
+        },
+        {
+          "name": "drive_speed_mmps",
+          "type": "f32",
+          "default": 0.0
+        },
+        {
+          "name": "drive_accel_mmps2",
+          "type": "f32",
+          "default": 0.0
+        },
+        {
+          "name": "drive_duration_ms",
+          "type": "u32",
+          "default": 0
+        },
+        {
+          "name": "back_up_dist_mm",
+          "type": "f32",
+          "default": 0.0
+        }
+      ]
+    },
+    {
+      "name": "CameraFOVInfo",
+      "kind": 4,
+      "id": 90,
+      "group": "camera",
+      "fields": [
+        {
+          "name": "unknown0",
+          "type": "f32",
+          "default": 0.0
+        },
+        {
+          "name": "unknown1",
+          "type": "f32",
+          "default": 0.0
+        }
+      ]
+    },
+    {
+      "name": "ForceDelocalizeSimulatedRobot",
+      "kind": 4,
+      "id": 97,
+      "group": "localization",
+      "fields": []
+    },
+    {
+      "name": "ObjectConnectionStateToRobot",
+      "kind": 4,
+      "id": 98,
+      "group": "objects",
+      "fields": [
+        {
+          "name": "object_id",
+          "type": "u32",
+          "default": 0
+        },
+        {
+          "name": "factory_id",
+          "type": "u32",
+          "default": 0
+        },
+        {
+          "name": "object_type",
+          "type": "i32",
+          "default": 0
+        },
+        {
+          "name": "connected",
+          "type": "bool",
+          "default": false
+        }
+      ]
+    },
+    {
+      "name": "EnableBraceWhenFalling",
+      "kind": 4,
+      "id": 99,
+      "group": "system",
+      "fields": [
+        {
+          "name": "enable",
+          "type": "bool",
+          "default": false
+        }
+      ]
+    },
+    {
+      "name": "GenerateTestTone",
+      "kind": 4,
+      "id": 101,
+      "group": "system",
+      "fields": []
+    },
+    {
+      "name": "RequestCrashReports",
+      "kind": 4,
+      "id": 128,
+      "group": "system",
+      "fields": [
+        {
+          "name": "unknown0",
+          "type": "u32",
+          "default": 0
+        }
+      ]
+    },
+    {
+      "name": "EnableWiFiTelemetry",
+      "kind": 4,
+      "id": 130,
+      "group": "system",
+      "fields": []
+    },
+    {
+      "name": "DebugSetRTTO",
+      "kind": 4,
+      "id": 137,
+      "group": "system",
+      "fields": [
+        {
+          "name": "unknown0",
+          "type": "u16",
+          "default": 0
+        }
+      ]
+    },
+    {
+      "name": "AnimEventToRTIP",
+      "kind": 4,
+      "id": 150,
+      "group": "anim",
+      "fields": [
+        {
+          "name": "unknown0",
+          "type": "u8",
+          "default": 0
+        },
+        {
+          "name": "unknown1",
+          "type": "u8",
+          "default": 0
+        }
+      ]
+    },
+    {
+      "name": "EnterFactoryTestMode",
+      "kind": 4,
+      "id": 162,
+      "group": "factory",
+      "fields": [
+        {
+          "name": "unknown0",
+          "type": "u32",
+          "default": 0
+        },
+        {
+          "name": "unknown1",
+          "type": "i32",
+          "default": 0
+        }
+      ]
+    },
+    {
+      "name": "DisplayNumber",
+      "kind": 4,
+      "id": 163,
+      "group": "factory",
+      "fields": [
+        {
+          "name": "unknown0",
+          "type": "u32",
+          "default": 0
+        },
+        {
+          "name": "unknown1",
+          "type": "u8",
+          "default": 0
+        },
+        {
+          "name": "unknown2",
+          "type": "u8",
+          "default": 0
+        },
+        {
+          "name": "unknown3",
+          "type": "u8",
+          "default": 0
+        }
+      ]
+    },
+    {
+      "name": "BodySerialNumber",
+      "kind": 4,
+      "id": 165,
+      "group": "factory",
+      "fields": [
+        {
+          "name": "unknown0",
+          "type": "u32",
+          "default": 0
+        }
+      ]
+    },
+    {
+      "name": "AppConnectConfigFlags",
+      "kind": 4,
+      "id": 171,
+      "group": "factory",
+      "fields": [
+        {
+          "name": "unknown0",
+          "type": "u32",
+          "default": 0
+        },
+        {
+          "name": "unknown1",
+          "type": "i32",
+          "default": 0
+        },
+        {
+          "name": "unknown2",
+          "type": "i16",
+          "default": 0
+        },
+        {
+          "name": "unknown3",
+          "type": "u8",
+          "default": 0
+        },
+        {
+          "name": "unknown4",
+          "type": "u8",
+          "default": 0
+        },
+        {
+          "name": "unknown5",
+          "type": "u8",
+          "default": 0
+        },
+        {
+          "name": "unknown6",
+          "type": "u8",
+          "default": 0
+        },
+        {
+          "name": "unknown7",
+          "type": "u8",
+          "default": 0
+        },
+        {
+          "name": "unknown8",
+          "type": "u8",
+          "default": 0
+        },
+        {
+          "name": "unknown9",
+          "type": "u8",
+          "default": 0
+        }
+      ]
+    },
+    {
+      "name": "AppConnectConfigIPInfo",
+      "kind": 4,
+      "id": 172,
+      "group": "factory",
+      "fields": [
+        {
+          "name": "unknown0",
+          "type": "u32",
+          "default": 0
+        },
+        {
+          "name": "unknown1",
+          "type": "i32",
+          "default": 0
+        },
+        {
+          "name": "unknown2",
+          "type": "i32",
+          "default": 0
+        },
+        {
+          "name": "unknown3",
+          "type": "u8",
+          "default": 0
+        }
+      ]
+    },
+    {
+      "name": "AppConnectGetRobotIP",
+      "kind": 4,
+      "id": 173,
+      "group": "factory",
+      "fields": [
+        {
+          "name": "unknown0",
+          "type": "u8",
+          "default": 0
+        }
+      ]
+    },
+    {
+      "name": "MainCycleTimeError",
+      "kind": 4,
+      "id": 178,
+      "group": "debug",
+      "fields": [
+        {
+          "name": "unknown0",
+          "type": "u32",
+          "default": 0
+        },
+        {
+          "name": "unknown1",
+          "type": "i32",
+          "default": 0
+        },
+        {
+          "name": "unknown2",
+          "type": "i32",
+          "default": 0
+        },
+        {
+          "name": "unknown3",
+          "type": "i32",
+          "default": 0
+        }
+      ]
+    },
+    {
+      "name": "RampTraverseStart",
+      "kind": 4,
+      "id": 186,
+      "group": "docking",
+      "fields": [
+        {
+          "name": "unknown0",
+          "type": "u32",
+          "default": 0
+        }
+      ]
+    },
+    {
+      "name": "RampTraverseComplete",
+      "kind": 4,
+      "id": 187,
+      "group": "docking",
+      "fields": [
+        {
+          "name": "unknown0",
+          "type": "u32",
+          "default": 0
+        },
+        {
+          "name": "unknown1",
+          "type": "bool",
+          "default": false
+        }
+      ]
+    },
+    {
+      "name": "BridgeTraverseStart",
+      "kind": 4,
+      "id": 188,
+      "group": "docking",
+      "fields": [
+        {
+          "name": "unknown0",
+          "type": "u32",
+          "default": 0
+        }
+      ]
+    },
+    {
+      "name": "BridgeTraverseComplete",
+      "kind": 4,
+      "id": 189,
+      "group": "docking",
+      "fields": [
+        {
+          "name": "unknown0",
+          "type": "u32",
+          "default": 0
+        },
+        {
+          "name": "unknown1",
+          "type": "bool",
+          "default": false
+        }
+      ]
+    },
+    {
+      "name": "CliffEvent",
+      "kind": 4,
+      "id": 192,
+      "group": "state",
+      "fields": [
+        {
+          "name": "timestamp",
+          "type": "u32",
+          "default": 0
+        },
+        {
+          "name": "detected_flags",
+          "type": "u8",
+          "default": 0
+        },
+        {
+          "name": "did_stop_for_cliff",
+          "type": "bool",
+          "default": false
+        }
+      ]
+    },
+    {
+      "name": "PotentialCliff",
+      "kind": 4,
+      "id": 193,
+      "group": "state",
+      "fields": []
+    },
+    {
+      "name": "RobotStopped",
+      "kind": 4,
+      "id": 212,
+      "group": "state",
+      "fields": [
+        {
+          "name": "unknown0",
+          "type": "u8",
+          "default": 0
+        }
+      ]
+    },
+    {
+      "name": "FactoryTestParameter",
+      "kind": 4,
+      "id": 214,
+      "group": "factory",
+      "fields": [
+        {
+          "name": "unknown0",
+          "type": "u32",
+          "default": 0
+        }
+      ]
+    },
+    {
+      "name": "MotorAutoEnabled",
+      "kind": 4,
+      "id": 216,
+      "group": "motors",
+      "fields": [
+        {
+          "name": "motor_id",
+          "type": "MotorID",
+          "default": 0
+        },
+        {
+          "name": "enabled",
+          "type": "bool",
+          "default": false
+        }
+      ]
+    },
+    {
+      "name": "RobotErrorReport",
+      "kind": 4,
+      "id": 217,
+      "group": "state",
+      "fields": [
+        {
+          "name": "unknown0",
+          "type": "u32",
+          "default": 0
+        },
+        {
+          "name": "unknown1",
+          "type": "bool",
+          "default": false
+        }
+      ]
+    },
+    {
+      "name": "IMUTemperature",
+      "kind": 4,
+      "id": 220,
+      "group": "state",
+      "fields": [
+        {
+          "name": "temperature_degc",
+          "type": "f32",
+          "default": 0.0
+        }
+      ]
+    },
+    {
+      "name": "WiFiFlashID",
+      "kind": 4,
+      "id": 236,
+      "group": "factory",
+      "fields": [
+        {
+          "name": "unknown0",
+          "type": "u32",
+          "default": 0
+        }
+      ]
+    },
+    {
+      "name": "IMURawDataChunk",
+      "kind": 4,
+      "id": 199,
+      "group": "state",
+      "fields": [
+        {
+          "name": "gyro_x",
+          "type": "i16",
+          "default": 0
+        },
+        {
+          "name": "gyro_y",
+          "type": "i16",
+          "default": 0
+        },
+        {
+          "name": "gyro_z",
+          "type": "i16",
+          "default": 0
+        },
+        {
+          "name": "accel_x",
+          "type": "i16",
+          "default": 0
+        },
+        {
+          "name": "accel_y",
+          "type": "i16",
+          "default": 0
+        },
+        {
+          "name": "accel_z",
+          "type": "i16",
+          "default": 0
+        },
+        {
+          "name": "order",
+          "type": "u8",
+          "default": 0
+        },
+        {
+          "name": "timestamp",
+          "type": "u8",
+          "default": 0
+        }
+      ]
+    },
+    {
+      "name": "WriteBodyStorage",
+      "kind": 4,
+      "id": 15,
+      "group": "factory",
+      "fields": [
+        {
+          "name": "unknown0",
+          "type": "u8",
+          "default": 0
+        },
+        {
+          "name": "data",
+          "type": "vec",
+          "element": {
+            "name": null,
+            "type": "u8",
+            "default": 0
+          },
+          "width": 1
+        }
+      ]
+    },
+    {
+      "name": "SetAppRunID",
+      "kind": 4,
+      "id": 160,
+      "group": "system",
+      "fields": [
+        {
+          "name": "unknown0",
+          "type": "array",
+          "element": {
+            "name": null,
+            "type": "u32",
+            "default": 0
+          },
+          "length": 4
+        }
+      ]
+    },
+    {
+      "name": "TestState",
+      "kind": 4,
+      "id": 161,
+      "group": "factory",
+      "fields": [
+        {
+          "name": "unknown0",
+          "type": "array",
+          "element": {
+            "name": null,
+            "type": "u32",
+            "default": 0
+          },
+          "length": 4
+        },
+        {
+          "name": "unknown1",
+          "type": "array",
+          "element": {
+            "name": null,
+            "type": "u32",
+            "default": 0
+          },
+          "length": 4
+        },
+        {
+          "name": "unknown2",
+          "type": "i16",
+          "default": 0
+        },
+        {
+          "name": "unknown3",
+          "type": "array",
+          "element": {
+            "name": null,
+            "type": "u16",
+            "default": 0
+          },
+          "length": 3
+        },
+        {
+          "name": "unknown4",
+          "type": "array",
+          "element": {
+            "name": null,
+            "type": "u16",
+            "default": 0
+          },
+          "length": 3
+        },
+        {
+          "name": "unknown5",
+          "type": "u8",
+          "default": 0
+        },
+        {
+          "name": "unknown6",
+          "type": "u8",
+          "default": 0
+        },
+        {
+          "name": "unknown7",
+          "type": "u8",
+          "default": 0
+        }
+      ]
+    },
+    {
+      "name": "BodyStorageContents",
+      "kind": 4,
+      "id": 164,
+      "group": "factory",
+      "fields": [
+        {
+          "name": "unknown0",
+          "type": "u8",
+          "default": 0
+        },
+        {
+          "name": "unknown1",
+          "type": "u8",
+          "default": 0
+        },
+        {
+          "name": "data",
+          "type": "vec",
+          "element": {
+            "name": null,
+            "type": "u8",
+            "default": 0
+          },
+          "width": 1
+        }
+      ]
+    },
+    {
+      "name": "AppConnectConfigString",
+      "kind": 4,
+      "id": 170,
+      "group": "factory",
+      "fields": [
+        {
+          "name": "unknown0",
+          "type": "u8",
+          "default": 0
+        },
+        {
+          "name": "unknown1",
+          "type": "array",
+          "element": {
+            "name": null,
+            "type": "u8",
+            "default": 0
+          },
+          "length": 16
+        }
+      ]
+    },
+    {
+      "name": "PrintText",
+      "kind": 4,
+      "id": 177,
+      "group": "debug",
+      "fields": [
+        {
+          "name": "unknown0",
+          "type": "u8",
+          "default": 0
+        },
+        {
+          "name": "text",
+          "type": "string",
+          "default": "",
+          "width": 1
+        }
+      ]
+    },
+    {
+      "name": "GoalPose",
+      "kind": 4,
+      "id": 179,
+      "group": "state",
+      "fields": [
+        {
+          "name": "unknown0",
+          "type": "f32",
+          "default": 0.0
+        },
+        {
+          "name": "unknown1",
+          "type": "f32",
+          "default": 0.0
+        },
+        {
+          "name": "unknown2",
+          "type": "f32",
+          "default": 0.0
+        },
+        {
+          "name": "unknown3",
+          "type": "f32",
+          "default": 0.0
+        },
+        {
+          "name": "unknown4",
+          "type": "u32",
+          "default": 0
+        },
+        {
+          "name": "unknown5",
+          "type": "bool",
+          "default": false
+        }
+      ]
+    },
+    {
+      "name": "DataDump",
+      "kind": 4,
+      "id": 183,
+      "group": "debug",
+      "fields": [
+        {
+          "name": "unknown0",
+          "type": "u32",
+          "default": 0
+        },
+        {
+          "name": "data",
+          "type": "vec",
+          "element": {
+            "name": null,
+            "type": "u8",
+            "default": 0
+          },
+          "width": 1
+        }
+      ]
+    },
+    {
+      "name": "TimeProfileStat",
+      "kind": 4,
+      "id": 190,
+      "group": "debug",
+      "fields": [
+        {
+          "name": "unknown0",
+          "type": "u32",
+          "default": 0
+        },
+        {
+          "name": "unknown1",
+          "type": "i32",
+          "default": 0
+        },
+        {
+          "name": "unknown2",
+          "type": "bool",
+          "default": false
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "default": "",
+          "width": 1
+        }
+      ]
+    },
+    {
+      "name": "IMUDataChunk",
+      "kind": 4,
+      "id": 191,
+      "group": "state",
+      "fields": [
+        {
+          "name": "a_x",
+          "type": "array",
+          "element": {
+            "name": null,
+            "type": "f32",
+            "default": 0.0
+          },
+          "length": 8
+        },
+        {
+          "name": "a_y",
+          "type": "array",
+          "element": {
+            "name": null,
+            "type": "f32",
+            "default": 0.0
+          },
+          "length": 8
+        },
+        {
+          "name": "a_z",
+          "type": "array",
+          "element": {
+            "name": null,
+            "type": "f32",
+            "default": 0.0
+          },
+          "length": 8
+        },
+        {
+          "name": "g_x",
+          "type": "array",
+          "element": {
+            "name": null,
+            "type": "f32",
+            "default": 0.0
+          },
+          "length": 8
+        },
+        {
+          "name": "g_y",
+          "type": "array",
+          "element": {
+            "name": null,
+            "type": "f32",
+            "default": 0.0
+          },
+          "length": 8
+        },
+        {
+          "name": "g_z",
+          "type": "array",
+          "element": {
+            "name": null,
+            "type": "f32",
+            "default": 0.0
+          },
+          "length": 8
+        },
+        {
+          "name": "seq_id",
+          "type": "u8",
+          "default": 0
+        },
+        {
+          "name": "chunk_id",
+          "type": "u8",
+          "default": 0
+        },
+        {
+          "name": "total_num_chunks",
+          "type": "u8",
+          "default": 0
+        }
+      ]
+    },
+    {
+      "name": "DefaultCameraParams",
+      "kind": 4,
+      "id": 200,
+      "group": "camera",
+      "fields": [
+        {
+          "name": "unknown0",
+          "type": "f32",
+          "default": 0.0
+        },
+        {
+          "name": "unknown1",
+          "type": "f32",
+          "default": 0.0
+        },
+        {
+          "name": "unknown2",
+          "type": "u16",
+          "default": 0
+        },
+        {
+          "name": "unknown3",
+          "type": "i16",
+          "default": 0
+        },
+        {
+          "name": "unknown4",
+          "type": "array",
+          "element": {
+            "name": null,
+            "type": "u8",
+            "default": 0
+          },
+          "length": 17
+        }
+      ]
+    },
+    {
+      "name": "CrashReport",
+      "kind": 4,
+      "id": 207,
+      "group": "system",
+      "fields": [
+        {
+          "name": "unknown0",
+          "type": "u32",
+          "default": 0
+        },
+        {
+          "name": "unknown1",
+          "type": "i16",
+          "default": 0
+        },
+        {
+          "name": "unknown2",
+          "type": "u8",
+          "default": 0
+        },
+        {
+          "name": "dump",
+          "type": "vec",
+          "element": {
+            "name": null,
+            "type": "u32",
+            "default": 0
+          },
+          "width": 1
+        }
+      ]
+    },
+    {
+      "name": "FWVersionInfo",
+      "kind": 4,
+      "id": 210,
+      "group": "system",
+      "fields": [
+        {
+          "name": "unknown0",
+          "type": "u32",
+          "default": 0
+        },
+        {
+          "name": "unknown1",
+          "type": "i32",
+          "default": 0
+        },
+        {
+          "name": "unknown2",
+          "type": "i32",
+          "default": 0
+        },
+        {
+          "name": "unknown3",
+          "type": "array",
+          "element": {
+            "name": null,
+            "type": "u8",
+            "default": 0
+          },
+          "length": 16
+        },
+        {
+          "name": "unknown4",
+          "type": "array",
+          "element": {
+            "name": null,
+            "type": "u8",
+            "default": 0
+          },
+          "length": 16
+        }
+      ]
+    }
+  ],
+  "enums": [
+    {
+      "name": "BodyColor",
+      "type": "i32",
+      "members": [
+        [
+          "UNKNOWN",
+          -1
+        ],
+        [
+          "WHITE_v10",
+          0
+        ],
+        [
+          "RESERVED",
+          1
+        ],
+        [
+          "WHITE_v15",
+          2
+        ],
+        [
+          "CE_LM_v15",
+          3
+        ],
+        [
+          "LE_BL_v16",
+          4
+        ],
+        [
+          "WHITE_v17",
+          5
+        ]
+      ]
+    },
+    {
+      "name": "NvEntryTag",
+      "type": "u32",
+      "members": [
+        [
+          "NVEntry_Invalid",
+          4294967295
+        ],
+        [
+          "NVEntry_GameSkillLevels",
+          1572864
+        ],
+        [
+          "NVEntry_OnboardingData",
+          1576960
+        ],
+        [
+          "NVEntry_GameUnlocks",
+          1581056
+        ],
+        [
+          "NVEntry_FaceEnrollData",
+          1585152
+        ],
+        [
+          "NVEntry_FaceAlbumData",
+          1589248
+        ],
+        [
+          "NVEntry_NurtureGameData",
+          1654784
+        ],
+        [
+          "NVEntry_InventoryData",
+          1658880
+        ],
+        [
+          "NVEntry_LabAssignments",
+          1662976
+        ],
+        [
+          "NVEntry_SavedCubeIDs",
+          1667072
+        ],
+        [
+          "NVEntry_NEXT_SLOT",
+          1671168
+        ],
+        [
+          "NVEntry_FACTORY_RESERVED1",
+          1835008
+        ],
+        [
+          "NVEntry_FACTORY_RESERVED2",
+          1957888
+        ],
+        [
+          "NVEntry_BirthCertificate",
+          2147483648
+        ],
+        [
+          "NVEntry_CameraCalib",
+          2147483649
+        ],
+        [
+          "NVEntry_ToolCodeInfo",
+          2147483650
+        ],
+        [
+          "NVEntry_CalibPose",
+          2147483651
+        ],
+        [
+          "NVEntry_CalibMetaInfo",
+          2147483652
+        ],
+        [
+          "NVEntry_ObservedCubePose",
+          2147483653
+        ],
+        [
+          "NVEntry_IMUInfo",
+          2147483654
+        ],
+        [
+          "NVEntry_CliffValOnDrop",
+          2147483655
+        ],
+        [
+          "NVEntry_CliffValOnGround",
+          2147483656
+        ],
+        [
+          "NVEntry_PlaypenTestResults",
+          2147483664
+        ],
+        [
+          "NVEntry_FactoryLock",
+          2147483665
+        ],
+        [
+          "NVEntry_VersionMagic",
+          2147483666
+        ],
+        [
+          "NVEntry_CalibImage1",
+          2147549184
+        ],
+        [
+          "NVEntry_CalibImage2",
+          2147614720
+        ],
+        [
+          "NVEntry_CalibImage3",
+          2147680256
+        ],
+        [
+          "NVEntry_CalibImage4",
+          2147745792
+        ],
+        [
+          "NVEntry_CalibImage5",
+          2147811328
+        ],
+        [
+          "NVEntry_CalibImage6",
+          2147876864
+        ],
+        [
+          "NVEntry_ToolCodeImageLeft",
+          2148532224
+        ],
+        [
+          "NVEntry_ToolCodeImageRight",
+          2148597760
+        ],
+        [
+          "NVEntry_PrePlaypenResults",
+          3221225472
+        ],
+        [
+          "NVEntry_PrePlaypenCentroids",
+          3221225473
+        ],
+        [
+          "NVEntry_IMUAverages",
+          3221225476
+        ],
+        [
+          "NVEntry_FactoryBaseTag",
+          909312
+        ],
+        [
+          "NVEntry_FactoryBaseTagWithBCOffset",
+          909360
+        ]
+      ]
+    },
+    {
+      "name": "NvOperation",
+      "type": "u8",
+      "members": [
+        [
+          "NVOP_READ",
+          0
+        ],
+        [
+          "NVOP_WRITE",
+          1
+        ],
+        [
+          "NVOP_ERASE",
+          2
+        ],
+        [
+          "NVOP_WIPEALL",
+          3
+        ]
+      ]
+    },
+    {
+      "name": "NvResult",
+      "type": "i8",
+      "members": [
+        [
+          "NV_OKAY",
+          0
+        ],
+        [
+          "NV_SCHEDULED",
+          1
+        ],
+        [
+          "NV_NO_DO",
+          2
+        ],
+        [
+          "NV_MORE",
+          3
+        ],
+        [
+          "NV_UNKNOWN_4",
+          4
+        ],
+        [
+          "NV_UNKNOWN_5",
+          5
+        ],
+        [
+          "NV_UNKNOWN_6",
+          6
+        ],
+        [
+          "NV_UNKNOWN_7",
+          7
+        ],
+        [
+          "NV_UNKNOWN_8",
+          8
+        ],
+        [
+          "NV_NOT_FOUND",
+          -1
+        ],
+        [
+          "NV_NO_ROOM",
+          -2
+        ],
+        [
+          "NV_ERROR",
+          -3
+        ],
+        [
+          "NV_TIMEOUT",
+          -4
+        ],
+        [
+          "NV_BUSY",
+          -5
+        ],
+        [
+          "NV_BAD_ARGS",
+          -6
+        ],
+        [
+          "NV_NO_MEM",
+          -7
+        ],
+        [
+          "NV_LOOP",
+          -8
+        ],
+        [
+          "NV_CORRUPT",
+          -9
+        ]
+      ]
+    },
+    {
+      "name": "AnimEventType",
+      "type": "u8",
+      "members": [
+        [
+          "DEVICE_AUDIO_TRIGGER",
+          0
+        ],
+        [
+          "ENERGY_DRAINCUBE_END",
+          1
+        ],
+        [
+          "TAPPED_BLOCK",
+          2
+        ]
+      ]
+    },
+    {
+      "name": "UpAxis",
+      "type": "u8",
+      "members": [
+        [
+          "XNegative",
+          0
+        ],
+        [
+          "XPositive",
+          1
+        ],
+        [
+          "YNegative",
+          2
+        ],
+        [
+          "YPositive",
+          3
+        ],
+        [
+          "ZNegative",
+          4
+        ],
+        [
+          "ZPositive",
+          5
+        ],
+        [
+          "NumAxes",
+          6
+        ],
+        [
+          "UnknownAxis",
+          7
+        ]
+      ]
+    },
+    {
+      "name": "ObjectType",
+      "type": "i32",
+      "members": [
+        [
+          "InvalidObject",
+          -1
+        ],
+        [
+          "UnknownObject",
+          0
+        ],
+        [
+          "Block_LIGHTCUBE1",
+          1
+        ],
+        [
+          "Block_LIGHTCUBE2",
+          2
+        ],
+        [
+          "Block_LIGHTCUBE3",
+          3
+        ],
+        [
+          "Block_LIGHTCUBE_GHOST",
+          4
+        ],
+        [
+          "FlatMat_GEARS_4x4",
+          5
+        ],
+        [
+          "FlatMat_LETTERS_4x4",
+          6
+        ],
+        [
+          "FlatMat_ANKI_LOGO_8BIT",
+          7
+        ],
+        [
+          "FlatMat_LAVA_PLAYTEST",
+          8
+        ],
+        [
+          "Platform_LARGE",
+          9
+        ],
+        [
+          "Bridge_LONG",
+          10
+        ],
+        [
+          "Bridge_SHORT",
+          11
+        ],
+        [
+          "Ramp_Basic",
+          12
+        ],
+        [
+          "Charger_Basic",
+          13
+        ],
+        [
+          "ProxObstacle",
+          14
+        ],
+        [
+          "CliffDetection",
+          15
+        ],
+        [
+          "CollisionObstacle",
+          16
+        ],
+        [
+          "CustomType00",
+          17
+        ],
+        [
+          "CustomType01",
+          18
+        ],
+        [
+          "CustomType02",
+          19
+        ],
+        [
+          "CustomType03",
+          20
+        ],
+        [
+          "CustomType04",
+          21
+        ],
+        [
+          "CustomType05",
+          22
+        ],
+        [
+          "CustomType06",
+          23
+        ],
+        [
+          "CustomType07",
+          24
+        ],
+        [
+          "CustomType08",
+          25
+        ],
+        [
+          "CustomType09",
+          26
+        ],
+        [
+          "CustomType10",
+          27
+        ],
+        [
+          "CustomType11",
+          28
+        ],
+        [
+          "CustomType12",
+          29
+        ],
+        [
+          "CustomType13",
+          30
+        ],
+        [
+          "CustomType14",
+          31
+        ],
+        [
+          "CustomType15",
+          32
+        ],
+        [
+          "CustomType16",
+          33
+        ],
+        [
+          "CustomType17",
+          34
+        ],
+        [
+          "CustomType18",
+          35
+        ],
+        [
+          "CustomType19",
+          36
+        ],
+        [
+          "CustomFixedObstacle",
+          37
+        ]
+      ]
+    },
+    {
+      "name": "ImageEncoding",
+      "type": "i8",
+      "members": [
+        [
+          "NoneImageEncoding",
+          0
+        ],
+        [
+          "RawGray",
+          1
+        ],
+        [
+          "RawRGB",
+          2
+        ],
+        [
+          "YUYV",
+          3
+        ],
+        [
+          "BAYER",
+          4
+        ],
+        [
+          "JPEGGray",
+          5
+        ],
+        [
+          "JPEGColor",
+          6
+        ],
+        [
+          "JPEGColorHalfWidth",
+          7
+        ],
+        [
+          "JPEGMinimizedGray",
+          8
+        ],
+        [
+          "JPEGMinimizedColor",
+          9
+        ]
+      ]
+    },
+    {
+      "name": "ImageResolution",
+      "type": "i8",
+      "members": [
+        [
+          "VerificationSnapshot",
+          0
+        ],
+        [
+          "QQQQVGA",
+          1
+        ],
+        [
+          "QQQVGA",
+          2
+        ],
+        [
+          "QQVGA",
+          3
+        ],
+        [
+          "QVGA",
+          4
+        ],
+        [
+          "CVGA",
+          5
+        ],
+        [
+          "VGA",
+          6
+        ],
+        [
+          "SVGA",
+          7
+        ],
+        [
+          "XGA",
+          8
+        ],
+        [
+          "SXGA",
+          9
+        ],
+        [
+          "UXGA",
+          10
+        ],
+        [
+          "QXGA",
+          11
+        ],
+        [
+          "QUXGA",
+          12
+        ],
+        [
+          "ImageResolutionCount",
+          13
+        ],
+        [
+          "ImageResolutionNone",
+          14
+        ]
+      ]
+    },
+    {
+      "name": "ImageSendMode",
+      "type": "i8",
+      "members": [
+        [
+          "Off",
+          0
+        ],
+        [
+          "Stream",
+          1
+        ],
+        [
+          "SingleShot",
+          2
+        ]
+      ]
+    },
+    {
+      "name": "MotorID",
+      "type": "u8",
+      "members": [
+        [
+          "MOTOR_LEFT_WHEEL",
+          0
+        ],
+        [
+          "MOTOR_RIGHT_WHEEL",
+          1
+        ],
+        [
+          "MOTOR_LIFT",
+          2
+        ],
+        [
+          "MOTOR_HEAD",
+          3
+        ]
+      ]
+    },
+    {
+      "name": "DockAction",
+      "type": "i8",
+      "members": [
+        [
+          "DA_PICKUP_LOW",
+          0
+        ],
+        [
+          "DA_PICKUP_HIGH",
+          1
+        ],
+        [
+          "DA_PLACE_HIGH",
+          2
+        ],
+        [
+          "DA_PLACE_LOW",
+          3
+        ],
+        [
+          "DA_PLACE_LOW_BLIND",
+          4
+        ],
+        [
+          "DA_ROLL_LOW",
+          5
+        ],
+        [
+          "DA_DEEP_ROLL_LOW",
+          6
+        ],
+        [
+          "DA_POST_DOCK_ROLL",
+          7
+        ],
+        [
+          "DA_FACE_PLANT",
+          8
+        ],
+        [
+          "DA_POP_A_WHEELIE",
+          9
+        ],
+        [
+          "DA_ALIGN",
+          10
+        ],
+        [
+          "DA_ALIGN_SPECIAL",
+          11
+        ],
+        [
+          "DA_RAMP_ASCEND",
+          12
+        ],
+        [
+          "DA_RAMP_DESCEND",
+          13
+        ],
+        [
+          "DA_CROSS_BRIDGE",
+          14
+        ]
+      ]
+    },
+    {
+      "name": "DockingMethod",
+      "type": "i8",
+      "members": [
+        [
+          "BLIND_DOCKING",
+          0
+        ],
+        [
+          "TRACKER_DOCKING",
+          1
+        ],
+        [
+          "HYBRID_DOCKING",
+          2
+        ],
+        [
+          "EVEN_BLINDER_DOCKING",
+          3
+        ]
+      ]
+    },
+    {
+      "name": "DockingResult",
+      "type": "i8",
+      "members": [
+        [
+          "DOCK_UNKNOWN",
+          0
+        ],
+        [
+          "DOCK_INTERRUPTED",
+          1
+        ],
+        [
+          "DOCK_SUCCESS",
+          2
+        ],
+        [
+          "DOCK_SUCCESS_RETRY",
+          3
+        ],
+        [
+          "DOCK_SUCCESS_HANNS_MANEUVER",
+          4
+        ],
+        [
+          "DOCK_FAILURE",
+          5
+        ],
+        [
+          "DOCK_FAILURE_TOO_LONG_WITHOUT_BLOCKPOSE",
+          6
+        ],
+        [
+          "DOCK_FAILURE_TOO_HIGH",
+          7
+        ],
+        [
+          "DOCK_FAILURE_RETRY",
+          8
+        ]
+      ]
+    },
+    {
+      "name": "CarryState",
+      "type": "i8",
+      "members": [
+        [
+          "CARRY_NONE",
+          0
+        ],
+        [
+          "CARRY_1_BLOCK",
+          1
+        ],
+        [
+          "CARRY_2_BLOCK",
+          2
+        ]
+      ]
+    },
+    {
+      "name": "PathEventType",
+      "type": "u8",
+      "members": [
+        [
+          "PATH_STARTED",
+          0
+        ],
+        [
+          "PATH_INTERRUPTED",
+          1
+        ],
+        [
+          "PATH_COMPLETED",
+          2
+        ]
+      ]
+    }
+  ]
+}
