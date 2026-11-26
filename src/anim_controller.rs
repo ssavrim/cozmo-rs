@@ -1,9 +1,15 @@
 //! 30-Hz animation scheduler with separate audio, face and action queues.
 use crate::{Result, anim::PreprocessedClip, image, procedural_face::FaceGenerator, protocol::*};
 use std::collections::{BTreeMap, VecDeque};
-/// Audio frames kept queued on the robot. Its buffer holds about ten frames of sound and the robot discards
-/// what does not fit.
+/// Frames kept queued on the robot ahead of playback.
 pub const LEAD_FRAMES: i64 = 7;
+/// Bytes of frames that may wait on the robot. Its buffer holds about 8 KB (ten frames of sound) and what does not
+/// fit is discarded, never to be counted as played. The frame lead alone does not keep within it, as the reports of
+/// the robot arrive late.
+pub const BUFFER_BYTES: i64 = 6000;
+/// A frame held for lack of room is sent after this many seconds without the robot playing anything: the bytes
+/// counted as waiting on it were lost.
+pub const STALL_TIMEOUT: f64 = 0.5;
 /// Extra lead tolerated before slowing down, to absorb clock drift.
 const LEAD_SLACK: i64 = 3;
 #[derive(Debug, Clone, Default)]
@@ -29,6 +35,11 @@ pub struct AnimationController {
     face: FaceGenerator,
     played_base: Option<i64>,
     played: Option<i64>,
+    bytes_sent: i64,
+    bytes_played: Option<i64>,
+    bytes_base: Option<i64>,
+    progressed: bool,
+    progress_at: f64,
     end_frame: Option<i64>,
     completed_by_count: bool,
     next_frame: f64,
@@ -57,6 +68,11 @@ impl Default for AnimationController {
             face: FaceGenerator::default(),
             played_base: None,
             played: None,
+            bytes_sent: 0,
+            bytes_played: None,
+            bytes_base: None,
+            progressed: false,
+            progress_at: 0.,
             end_frame: None,
             completed_by_count: false,
             next_frame: 0.,
@@ -67,6 +83,33 @@ impl Default for AnimationController {
 impl AnimationController {
     pub fn lead(&self) -> Option<i64> {
         Some(self.frames_sent - (self.played? - self.played_base?))
+    }
+    /// Bytes of frames sent but not yet played by the robot, or `None` before the first report.
+    pub fn bytes_pending(&self) -> Option<i64> {
+        Some(self.bytes_sent - (self.bytes_played? - self.bytes_base?))
+    }
+    /// The room that a packet of a frame takes on the robot: its ID and its payload.
+    fn size(packet: &Packet) -> i64 {
+        packet.payload.len() as i64 + 1
+    }
+    /// Whether the next frame, if it carries sound, fits in the buffer of the robot.
+    fn has_room_for_next_frame(&mut self, now: f64) -> bool {
+        let Some(audio) = self.audio.front().filter(|p| p.id == OutputAudio::ID) else {
+            return true;
+        };
+        let Some(pending) = self.bytes_pending() else {
+            return true;
+        };
+        let image = self.images.front().and_then(Option::as_ref);
+        let size = Self::size(audio) + Self::size(image.unwrap_or(&self.last_image));
+        if pending + size <= BUFFER_BYTES {
+            return true;
+        }
+        if now - self.progress_at < STALL_TIMEOUT {
+            return false;
+        }
+        self.bytes_base = self.bytes_played.map(|played| played - self.bytes_sent);
+        true
     }
     pub fn frame_sleeps(&self) -> u32 {
         if self.streaming_animation {
@@ -94,6 +137,10 @@ impl AnimationController {
                 self.played_base = Some(played - self.frames_sent);
             }
             self.played = Some(played);
+            let bytes = state.num_anim_bytes_played as i64;
+            self.progressed |= self.bytes_played != Some(bytes);
+            self.bytes_played = Some(bytes);
+            self.bytes_base.get_or_insert(bytes - self.bytes_sent);
             if self.end_frame.is_some_and(|end| {
                 self.lead()
                     .is_some_and(|lead| lead <= self.frames_sent - end)
@@ -142,10 +189,9 @@ impl AnimationController {
         self.playing_animation = false;
         self.streaming_animation = false;
         self.end_frame = None;
-        Ok(vec![
-            EndAnimation::default().to_packet()?,
-            StopAllMotors::default().to_packet()?,
-        ])
+        let end = EndAnimation::default().to_packet()?;
+        self.bytes_sent += Self::size(&end);
+        Ok(vec![end, StopAllMotors::default().to_packet()?])
     }
     pub fn enqueue(&mut self, clip: &PreprocessedClip) -> Result<u8> {
         self.enabled = true;
@@ -188,7 +234,10 @@ impl AnimationController {
         Ok(id)
     }
     pub fn tick(&mut self, now: f64) -> Result<Vec<Packet>> {
-        if !self.enabled || now < self.next_frame {
+        if std::mem::take(&mut self.progressed) {
+            self.progress_at = now;
+        }
+        if !self.enabled || now < self.next_frame || !self.has_room_for_next_frame(now) {
             return Ok(vec![]);
         }
         let audio = self.audio.pop_front();
@@ -231,6 +280,7 @@ impl AnimationController {
             }
         }
         self.frames_sent += 1;
+        self.bytes_sent += packets.iter().map(Self::size).sum::<i64>();
         let periods = self.frame_sleeps();
         // Keep a fixed timeline: a late tick must not delay all the following frames. Start a new one
         // after a pause, so that no burst of frames follows.

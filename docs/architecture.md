@@ -34,8 +34,9 @@ disconnection, and the command-line tool handles Ctrl-C.
 
 ## Robot behavior taken into account
 
-- **Sound**: frames of 744 samples at 30 Hz, with at most 7 frames queued ahead.
-  The robot discards what does not fit in its buffer.
+- **Sound**: frames of 744 samples at 30 Hz, with 7 frames queued ahead. The robot
+  discards what does not fit in its buffer of about 8 KB: a frame of sound waits
+  while more than 6000 bytes are sent and not yet reported as played.
 - **Camera**: only the last chunk of an image carries the chunk count; received
   frames can exceed the 1051 bytes of a sent frame. The first images after the
   camera starts are distorted (`camera::SETTLE_TIME`).

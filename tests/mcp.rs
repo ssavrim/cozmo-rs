@@ -401,6 +401,44 @@ fn sound_stays_within_the_buffer_of_the_robot() {
 }
 
 #[test]
+fn sound_waits_for_room_on_the_robot() {
+    use cozmo::anim_controller::{AnimationController, BUFFER_BYTES, STALL_TIMEOUT};
+    let mut controller = AnimationController::default();
+    // Ten frames reported as played, so that the lead alone would let many more go.
+    let state = |frames, bytes| {
+        AnimationState {
+            num_audio_frames_played: frames,
+            num_anim_bytes_played: bytes,
+            ..Default::default()
+        }
+        .to_packet()
+        .unwrap()
+    };
+    controller.observe(&state(0, 1000));
+    let sound = OutputAudio { samples: [0; 744] };
+    controller.play_audio(vec![sound; 30]).unwrap();
+    let run = |controller: &mut AnimationController, from: f64| {
+        for step in 0..100 {
+            controller.tick(from + step as f64 * 0.001).unwrap();
+        }
+        controller.frames_sent
+    };
+    let first = run(&mut controller, 100.);
+    assert_eq!(first, 8);
+    assert!(controller.bytes_pending().unwrap() <= BUFFER_BYTES);
+    // Two frames of 750 bytes played, and many frames according to the frame counter: two more can go.
+    controller.observe(&state(20, 2500));
+    assert_eq!(run(&mut controller, 100.2), first + 2);
+    // The robot plays nothing more: the bytes counted as waiting are lost.
+    assert!(
+        !controller
+            .tick(100.2 + STALL_TIMEOUT + 0.01)
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[test]
 fn list_animations_gives_the_triggers_that_name_a_group() {
     let robot = Robot::start();
     let resources = Resources::new(1);
