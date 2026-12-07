@@ -37,6 +37,9 @@ stay private.
   run no more than 6 seconds per call. `limited_by` reports an applied limit.
 - A movement does not start, or stops, when the robot is picked up or detects a
   drop; `stop` and the cancellation of a request interrupt it (`stopped_by`).
+  Requests are recorded in stream order as they are read, so a `stop` cancels
+  every movement requested before it, however many are queued, and none of the
+  movements requested after it. A cancellation names the one request it cancels.
 - The memory of the edges limits backing up to floor already driven over, forward
   driving to before a known edge, and turning near an edge. `--no-edge-guard`
   turns it off.

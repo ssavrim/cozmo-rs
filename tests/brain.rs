@@ -1,7 +1,12 @@
 //! The brain on a simulated robot.
 mod common;
 use common::{Robot, TIMEOUT};
-use cozmo::{Client, brain::Brain, robot::status};
+use cozmo::{
+    Client, Message,
+    brain::Brain,
+    protocol::{AnimBody, StopAllMotors},
+    robot::status,
+};
 use serde_json::{Value, json};
 use std::{
     path::{Path, PathBuf},
@@ -42,6 +47,10 @@ impl Resources {
             );
         }
         write(
+            &system.join("behaviors/Drive.json"),
+            json!({"behaviorID":"Drive","behaviorClass":"PlayAnim","animTriggers":["go"]}),
+        );
+        write(
             &system.join("reactionTrigger_behavior_map.json"),
             json!({"reactionTriggerBehaviorMap":[
                 {"reactionTrigger":"RobotPickedUp","behaviorID":"Pickup"},
@@ -57,6 +66,18 @@ impl Resources {
             json!({"clips":[{"Name":"cliff_01","keyframes":{"HeadAngleKeyFrame":[
                 {"triggerTime_ms":0,"durationTime_ms":100,"angle_deg":10},
                 {"triggerTime_ms":5000,"durationTime_ms":100,"angle_deg":0}]}}]}),
+        );
+        write(
+            &assets.join("animations/go.json"),
+            json!({"clips":[{"Name":"go_01","keyframes":{
+                "BodyMotionKeyFrame":[{"triggerTime_ms":0,"durationTime_ms":5000,"radius_mm":"STRAIGHT","speed":50}],
+                "HeadAngleKeyFrame":[
+                    {"triggerTime_ms":0,"durationTime_ms":100,"angle_deg":10},
+                    {"triggerTime_ms":5000,"durationTime_ms":100,"angle_deg":0}]}}]}),
+        );
+        write(
+            &assets.join("animationGroups/go.json"),
+            json!({"Animations":[{"Name":"go_01","Weight":1.0,"Mood":"Default","CooldownTime_Sec":0}]}),
         );
         write(
             &assets.join("animationGroups/ReactToCliff.json"),
@@ -122,4 +143,58 @@ fn behaviors_end_and_the_cliff_reaction_needs_a_moving_robot() {
         .status
         .store(status::IS_MOVING | status::CLIFF_DETECTED, Ordering::SeqCst);
     assert_eq!(run(&mut client, &mut brain, 1.5), ["Cliff"]);
+}
+
+#[test]
+fn pickup_fall_or_cliff_stops_a_wheel_behavior_at_once() {
+    for flags in [
+        status::IS_PICKED_UP,
+        status::IS_FALLING,
+        status::IS_MOVING | status::CLIFF_DETECTED,
+    ] {
+        let mut robot = Robot::start();
+        let resources = Resources::new();
+        let mut client = Client::connect(robot.address, TIMEOUT).unwrap();
+        client.load_anims(&resources.0).unwrap();
+        let mut brain = Brain::load(&resources.0, false, client.now()).unwrap();
+        run(&mut client, &mut brain, 0.3);
+        let now = client.now();
+        brain
+            .activate_behavior("Drive", None, &mut client, now)
+            .unwrap();
+        run(&mut client, &mut brain, 0.3);
+        assert_eq!(brain.current_behavior.as_deref(), Some("Drive"));
+
+        robot.status.store(flags, Ordering::SeqCst);
+        // Well under the one-second reaction tick: the safety stop does not wait for it.
+        let start = Instant::now();
+        while brain.current_behavior.as_deref() == Some("Drive")
+            && start.elapsed() < Duration::from_millis(500)
+        {
+            client.wait(Duration::from_millis(10)).unwrap();
+            brain.update(&mut client).unwrap();
+        }
+        assert_ne!(
+            brain.current_behavior.as_deref(),
+            Some("Drive"),
+            "{flags:#x}"
+        );
+        assert!(start.elapsed() < Duration::from_millis(500), "{flags:#x}");
+        client.disconnect().unwrap();
+        let commands = robot.commands();
+        assert!(
+            commands
+                .iter()
+                .filter(|c| Some(**c) == AnimBody::ID)
+                .count()
+                >= 1
+        );
+        assert!(
+            commands
+                .iter()
+                .filter(|c| Some(**c) == StopAllMotors::ID)
+                .count()
+                >= 1
+        );
+    }
 }

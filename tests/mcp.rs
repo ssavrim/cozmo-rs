@@ -326,6 +326,65 @@ fn stop_is_served_while_a_drive_runs() {
 }
 
 #[test]
+fn pipelined_stop_cancels_the_drive_before_it() {
+    let robot = Robot::start();
+    let mut server = Server::start(&robot);
+    server.send("connect", json!({}));
+    server.receive();
+    // No pause between the drive and the stop: both are in the stream before either runs.
+    let start = Instant::now();
+    server.send("drive", json!({"distance_mm":200,"speed_mmps":40}));
+    server.send("stop", json!({}));
+    assert_eq!(server.receive()["stopped_by"], "stop");
+    assert_eq!(server.receive()["stopped"], true);
+    assert!(start.elapsed() < Duration::from_millis(1500));
+    // The stop does not cancel a drive requested after it.
+    server.send("drive", json!({"distance_mm":4,"speed_mmps":40}));
+    assert!(server.receive()["stopped_by"].is_null());
+}
+
+#[test]
+fn stop_is_not_delayed_by_a_full_queue() {
+    let robot = Robot::start();
+    let mut server = Server::start(&robot);
+    server.send("connect", json!({}));
+    server.receive();
+    let start = Instant::now();
+    for _ in 0..40 {
+        server.send("drive", json!({"distance_mm":200,"speed_mmps":40}));
+    }
+    server.send("stop", json!({}));
+    for _ in 0..40 {
+        assert_eq!(server.receive()["stopped_by"], "stop");
+    }
+    assert_eq!(server.receive()["stopped"], true);
+    assert!(start.elapsed() < Duration::from_secs(3));
+    server.send("drive", json!({"distance_mm":4,"speed_mmps":40}));
+    assert!(server.receive()["stopped_by"].is_null());
+}
+
+#[test]
+fn cancellation_notification_cancels_the_named_drive() {
+    let robot = Robot::start();
+    let mut server = Server::start(&robot);
+    server.send("connect", json!({}));
+    server.receive();
+    let start = Instant::now();
+    server.send("drive", json!({"distance_mm":200,"speed_mmps":40}));
+    // The drive is request 2; a cancellation for another request must not stop it, this one must.
+    server.write(
+        json!({"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":99}}),
+    );
+    server.write(
+        json!({"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":2}}),
+    );
+    assert_eq!(server.receive()["stopped_by"], "stop");
+    assert!(start.elapsed() < Duration::from_millis(1500));
+    server.send("drive", json!({"distance_mm":4,"speed_mmps":40}));
+    assert!(server.receive()["stopped_by"].is_null());
+}
+
+#[test]
 fn idle_server_keeps_up_with_the_robot() {
     let robot = Robot::start();
     // 300 packets per second.

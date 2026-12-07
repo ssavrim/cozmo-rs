@@ -27,6 +27,11 @@ states get old and sound breaks up.
 
 The decision models take a clock in seconds and an explicit random generator.
 `Brain::update` consumes the events of the client; freeplay is off by default.
+Every update, before the one-second reaction tick, the brain stops the wheels at
+once when the robot is picked up, falling, at a cliff, or its state goes stale
+during a behavior that may drive them; a behavior that may not drive the wheels
+plays without its wheel tracks. Reactions are arbitrated by priority, safety
+reactions first, and only the winner is consumed.
 
 Synchronous movements have a bounded duration and stop on an error, a stale
 state, a pick up, a fall or a detected edge. `Drop` attempts a stop and a
