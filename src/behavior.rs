@@ -239,8 +239,8 @@ impl ReactionTriggerManager {
         self.notified.resize(self.entries.len(), None);
         for i in 0..self.entries.len() {
             let e = self.entries[i].clone();
-            if let Some(at) = self.notified[i]
-                && (at > c.now || c.now - at > REACTION_NOTIFICATION_TTL_SECS)
+            if self.notified[i]
+                .is_some_and(|at| at > c.now || c.now - at > REACTION_NOTIFICATION_TTL_SECS)
             {
                 self.notified[i] = None;
             }
@@ -253,9 +253,9 @@ impl ReactionTriggerManager {
             if self.locks.get(&e.name).copied().unwrap_or(0) > 0 {
                 continue;
             }
-            if let Some(running) = &c.running_reaction
-                && !c.interruptible.contains(&(e.name.clone(), running.clone()))
-            {
+            if c.running_reaction.as_ref().is_some_and(|running| {
+                !c.interruptible.contains(&(e.name.clone(), running.clone()))
+            }) {
                 continue;
             }
             let running = c.running.contains(&e.behavior_id);

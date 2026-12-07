@@ -869,11 +869,13 @@ pub fn serve_stdio(mut controller: RobotController) -> Result<()> {
                                 cancel_state.request_stop_before(sequence);
                                 cancelled.store(true, std::sync::atomic::Ordering::SeqCst);
                             }
-                        } else if request["method"] == "notifications/cancelled"
-                            && let Some(id) = request["params"].get("requestId")
-                            && let Some(seq) = requests.get(&id.to_string())
-                        {
-                            cancel_state.cancel_request(*seq);
+                        } else if request["method"] == "notifications/cancelled" {
+                            if let Some(seq) = request["params"]
+                                .get("requestId")
+                                .and_then(|id| requests.get(&id.to_string()))
+                            {
+                                cancel_state.cancel_request(*seq);
+                            }
                         }
                     }
                     if !line.ends_with('\n') || tx.send((sequence, line)).is_err() {
@@ -885,11 +887,11 @@ pub fn serve_stdio(mut controller: RobotController) -> Result<()> {
     });
     let mut stdout = std::io::stdout().lock();
     while !crate::run::shutdown_requested() {
-        if let Some(client) = controller.client.as_mut()
-            && let Err(e) = client.process_pending()
-        {
-            eprintln!("Cozmo connection: {e}");
-            let _ = controller.disconnect();
+        if let Some(client) = controller.client.as_mut() {
+            if let Err(e) = client.process_pending() {
+                eprintln!("Cozmo connection: {e}");
+                let _ = controller.disconnect();
+            }
         }
         match rx.recv_timeout(Duration::from_millis(10)) {
             Ok((sequence, line)) => {

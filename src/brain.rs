@@ -117,9 +117,10 @@ impl Brain {
             .chosen_activity
             .take()
             .and_then(|id| self.activities.get_mut(&id))
-            && let Some(chooser) = &mut activity.chooser
         {
-            chooser.stopped(id.as_deref().unwrap_or_default(), now, true);
+            if let Some(chooser) = &mut activity.chooser {
+                chooser.stopped(id.as_deref().unwrap_or_default(), now, true);
+            }
         }
         // A behavior that is not implemented started nothing, but the motors are stopped either
         // way: stopping a behavior must never leave the wheels turning.
