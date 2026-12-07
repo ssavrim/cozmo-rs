@@ -547,12 +547,12 @@ fn flood_is_rejected_but_stop_is_always_admitted() {
     server.send("connect", json!({}));
     server.receive();
     let start = Instant::now();
-    for _ in 0..100 {
+    for _ in 0..500 {
         server.send("drive", json!({"distance_mm":200,"speed_mmps":40}));
     }
     server.send("stop", json!({}));
     let (mut rejected, mut stopped, mut drives) = (0, 0, 0);
-    for _ in 0..101 {
+    for _ in 0..501 {
         let reply = server.receive_raw();
         if reply["error"]["message"] == "too many pending requests" {
             rejected += 1;

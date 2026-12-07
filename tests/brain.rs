@@ -152,7 +152,7 @@ fn pickup_fall_or_cliff_stops_a_wheel_behavior_at_once() {
         status::IS_FALLING,
         status::IS_MOVING | status::CLIFF_DETECTED,
     ] {
-        let mut robot = Robot::start();
+        let robot = Robot::start();
         let resources = Resources::new();
         let mut client = Client::connect(robot.address, TIMEOUT).unwrap();
         client.load_anims(&resources.0).unwrap();
@@ -180,8 +180,9 @@ fn pickup_fall_or_cliff_stops_a_wheel_behavior_at_once() {
             "{flags:#x}"
         );
         assert!(start.elapsed() < Duration::from_millis(500), "{flags:#x}");
+        // Observed before disconnect cleanup can send its own stop.
+        let commands = robot.commands_snapshot();
         client.disconnect().unwrap();
-        let commands = robot.commands();
         assert!(
             commands
                 .iter()
