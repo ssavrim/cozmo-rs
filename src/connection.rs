@@ -1,8 +1,8 @@
 //! Synchronous UDP transport. Call `poll` regularly to service ACKs and pings.
 use crate::{
     Error, Frame, FrameType, Result,
-    protocol::{self, Message, OOB_SEQ, Packet, PacketType},
-    window::{ReceiveWindow, SendWindow},
+    protocol::{self, Message, OOB_SEQ, Packet, PacketType, StopAllMotors},
+    window::{ReceiveWindow, SendWindow, WINDOW_SIZE},
 };
 use std::{
     collections::VecDeque,
@@ -40,6 +40,15 @@ pub struct Connection {
 }
 impl Connection {
     pub fn connect(address: impl ToSocketAddrs, timeout: Duration) -> Result<Self> {
+        Self::connect_cancellable(address, timeout, &mut || false)
+    }
+
+    /// Connect, giving up with [`Error::Cancelled`] as soon as `cancelled` returns true.
+    pub fn connect_cancellable(
+        address: impl ToSocketAddrs,
+        timeout: Duration,
+        cancelled: &mut dyn FnMut() -> bool,
+    ) -> Result<Self> {
         let peer = address
             .to_socket_addrs()?
             .next()
@@ -55,6 +64,9 @@ impl Connection {
             .checked_add(timeout)
             .ok_or(Error::Invalid("timeout"))?;
         while conn.state != State::Connected {
+            if cancelled() {
+                return Err(Error::Cancelled);
+            }
             let now = Instant::now();
             if now >= deadline {
                 return Err(Error::Timeout);
@@ -119,6 +131,12 @@ impl Connection {
         if packet.is_oob() {
             self.send_packets(OOB_SEQ, OOB_SEQ, vec![packet])?;
         } else {
+            // The last window slot is reserved for StopAllMotors (and Disconnect, which
+            // pushes directly): an emergency stop must never find the window full of
+            // ordinary commands.
+            if packet.id != StopAllMotors::ID && self.send_window.len() >= WINDOW_SIZE - 1 {
+                return Err(Error::WindowFull);
+            }
             // Validate size before reserving a sequence number.
             self.packet_frame(0, 0, vec![packet.clone()]).to_bytes()?;
             let was_empty = self.send_window.is_empty();
@@ -343,6 +361,9 @@ impl Connection {
             let seq = self.send_window.push(packet.clone());
             match seq {
                 Ok(seq) => self.send_packets(seq, seq, vec![packet]),
+                // Last resort when even the reserved slot is taken: an out-of-window
+                // Disconnect is better than silently closing only locally.
+                Err(Error::WindowFull) => self.send_packets(OOB_SEQ, OOB_SEQ, vec![packet]),
                 Err(e) => Err(e),
             }
         } else {

@@ -39,7 +39,10 @@ stay private.
   drop; `stop` and the cancellation of a request interrupt it (`stopped_by`).
   Requests are recorded in stream order as they are read, so a `stop` cancels
   every movement requested before it, however many are queued, and none of the
-  movements requested after it. A cancellation names the one request it cancels.
+  ones after it. Admission is bounded: excess requests are rejected at once
+  with `too many pending requests`, while `stop` is always admitted and read
+  immediately. A pending `connect` is cancelled by a later `stop` as well.
+  A cancellation names the one request it cancels.
 - The memory of the edges limits backing up to floor already driven over, forward
   driving to before a known edge, and turning near an edge. `--no-edge-guard`
   turns it off.

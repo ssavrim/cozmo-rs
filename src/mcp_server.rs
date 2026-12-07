@@ -5,7 +5,7 @@ use crate::{
 use serde_json::{Value, json};
 use std::{
     collections::BTreeSet,
-    io::{BufRead, Write},
+    io::BufRead,
     path::PathBuf,
     time::{Duration, Instant},
 };
@@ -151,9 +151,13 @@ impl RobotController {
     }
     pub fn connect(&mut self) -> Result<Value> {
         if self.client.is_none() {
-            self.client = Some(Client::connect(
+            let flag = self.cancelled.clone();
+            let state = self.cancel_state.clone();
+            let request = self.current_request;
+            self.client = Some(Client::connect_cancellable(
                 self.address.as_str(),
                 Duration::from_secs(5),
+                &mut || stop_requested(&flag, &state, request),
             )?);
         }
         self.status()
@@ -298,7 +302,7 @@ impl RobotController {
             }
             Ok(())
         })();
-        let stop = client.stop_all_motors();
+        let stop = client.stop_all_motors_retry(Duration::from_millis(500));
         let flush = client.connection_flush(Duration::from_millis(500));
         outcome.and(stop).and(flush)?;
         result["seconds"] = json!(seconds);
@@ -524,9 +528,12 @@ impl RobotController {
             Ok::<_, Error>(())
         })();
         let cleanup = if !finished {
+            // If cancelling the animation fails, the motor stop is still attempted.
             c.cancel_anim()
+                .and_then(|()| c.stop_all_motors_retry(Duration::from_millis(500)))
+                .or_else(|_| c.stop_all_motors_retry(Duration::from_millis(500)))
         } else if wheels {
-            c.stop_all_motors()
+            c.stop_all_motors_retry(Duration::from_millis(500))
         } else {
             Ok(())
         };
@@ -585,8 +592,11 @@ impl RobotController {
                 self.cancelled
                     .store(false, std::sync::atomic::Ordering::SeqCst);
                 let c = self.client()?;
-                c.cancel_anim()?;
-                c.connection_flush(Duration::from_millis(500))?;
+                let cancelled_anim = c.cancel_anim();
+                // "stopped" is only reported once the motor stop is queued.
+                let stopped = c.stop_all_motors_retry(Duration::from_millis(500));
+                let flush = c.connection_flush(Duration::from_millis(500));
+                cancelled_anim.and(stopped).and(flush)?;
                 Ok(json!({"stopped":true}))
             }
             "move_head" => {
@@ -838,13 +848,20 @@ pub fn handle(controller: &mut RobotController, request: Value) -> Option<Value>
     })
 }
 
+/// Requests admitted but not yet answered. Excess requests are rejected at once by the
+/// reader, so pending payloads stay bounded without ever blocking the reader: a stop line
+/// behind a flood is still read and recorded immediately, and stop itself is always admitted.
+const MAX_PENDING_REQUESTS: usize = 64;
+
 pub fn serve_stdio(mut controller: RobotController) -> Result<()> {
-    use std::io::Read;
-    // Unbounded, so the reader never blocks behind queued requests: a stop line is read and
-    // recorded at once, however many requests precede it in the stream.
+    use std::io::{Read, Write};
     let (tx, rx) = std::sync::mpsc::channel::<(u64, String)>();
     let cancelled = controller.cancelled.clone();
     let cancel_state = controller.cancel_state.clone();
+    let pending = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let reader_pending = pending.clone();
+    let stdout = std::sync::Arc::new(std::sync::Mutex::new(std::io::stdout()));
+    let reader_stdout = stdout.clone();
     std::thread::spawn(move || {
         let stdin = std::io::stdin();
         let mut input = stdin.lock();
@@ -857,15 +874,12 @@ pub fn serve_stdio(mut controller: RobotController) -> Result<()> {
                 Ok(0) | Err(_) => break,
                 Ok(_) => {
                     sequence += 1;
+                    let mut admit = true;
                     if let Ok(request) = serde_json::from_str::<Value>(&line) {
+                        let is_stop = request["method"] == "tools/call"
+                            && request["params"]["name"] == "stop";
                         if request["method"] == "tools/call" {
-                            if let Some(id) = request.get("id") {
-                                requests.insert(id.to_string(), sequence);
-                                if requests.len() > 4096 {
-                                    requests.retain(|_, seq| *seq + 1024 >= sequence);
-                                }
-                            }
-                            if request["params"]["name"] == "stop" {
+                            if is_stop {
                                 cancel_state.request_stop_before(sequence);
                                 cancelled.store(true, std::sync::atomic::Ordering::SeqCst);
                             }
@@ -877,15 +891,42 @@ pub fn serve_stdio(mut controller: RobotController) -> Result<()> {
                                 cancel_state.cancel_request(*seq);
                             }
                         }
+                        if request.get("id").is_none() {
+                            // Notifications need no reply and are handled above.
+                            admit = false;
+                        } else if !is_stop
+                            && reader_pending.load(std::sync::atomic::Ordering::SeqCst)
+                                >= MAX_PENDING_REQUESTS
+                        {
+                            admit = false;
+                            let reply = json!({"jsonrpc":"2.0","id":request["id"],"error":{"code":-32000,"message":"too many pending requests"}});
+                            if let Ok(mut out) = reader_stdout.lock() {
+                                let _ = serde_json::to_writer(&mut *out, &reply);
+                                let _ = writeln!(out);
+                                let _ = out.flush();
+                            }
+                        } else if request["method"] == "tools/call" {
+                            if let Some(id) = request.get("id") {
+                                requests.insert(id.to_string(), sequence);
+                                if requests.len() > 4096 {
+                                    requests.retain(|_, seq| *seq + 1024 >= sequence);
+                                }
+                            }
+                        }
                     }
-                    if !line.ends_with('\n') || tx.send((sequence, line)).is_err() {
+                    if !line.ends_with('\n') {
                         break;
+                    }
+                    if admit {
+                        reader_pending.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                        if tx.send((sequence, line)).is_err() {
+                            break;
+                        }
                     }
                 }
             }
         }
     });
-    let mut stdout = std::io::stdout().lock();
     while !crate::run::shutdown_requested() {
         if let Some(client) = controller.client.as_mut() {
             if let Err(e) = client.process_pending() {
@@ -904,10 +945,12 @@ pub fn serve_stdio(mut controller: RobotController) -> Result<()> {
                 };
                 controller.cancel_state.forget(sequence);
                 controller.current_request = u64::MAX;
+                pending.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
                 if let Some(reply) = reply {
-                    serde_json::to_writer(&mut stdout, &reply)?;
-                    writeln!(stdout)?;
-                    stdout.flush()?;
+                    let mut out = stdout.lock().unwrap_or_else(|e| e.into_inner());
+                    serde_json::to_writer(&mut *out, &reply)?;
+                    writeln!(out)?;
+                    out.flush()?;
                 }
             }
             Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}

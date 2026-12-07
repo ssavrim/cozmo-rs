@@ -81,7 +81,7 @@ impl Resources {
         );
         write(
             &assets.join("animationGroups/ReactToCliff.json"),
-            json!({"Animations":[{"Name":"cliff_01","Weight":1.0,"Mood":"Default","CooldownTime_Sec":0}]}),
+            json!({"Animations":[{"Name":"go_01","Weight":1.0,"Mood":"Default","CooldownTime_Sec":0}]}),
         );
         Self(root)
     }
@@ -197,4 +197,49 @@ fn pickup_fall_or_cliff_stops_a_wheel_behavior_at_once() {
                 >= 1
         );
     }
+}
+
+#[test]
+fn cleared_cliff_sends_no_wheel_command() {
+    let robot = Robot::start();
+    let resources = Resources::new();
+    let mut client = Client::connect(robot.address, TIMEOUT).unwrap();
+    client.load_anims(&resources.0).unwrap();
+    let mut brain = Brain::load(&resources.0, false, client.now()).unwrap();
+    run(&mut client, &mut brain, 0.3);
+    robot
+        .status
+        .store(status::IS_MOVING | status::CLIFF_DETECTED, Ordering::SeqCst);
+    run(&mut client, &mut brain, 0.2);
+    // The sensor clears before the next one-second reaction tick.
+    robot.status.store(0, Ordering::SeqCst);
+    let ran = run(&mut client, &mut brain, 1.5);
+    assert!(!ran.contains(&"Cliff".to_string()), "{ran:?}");
+    let commands = robot.commands_snapshot();
+    assert_eq!(
+        commands
+            .iter()
+            .filter(|c| Some(**c) == AnimBody::ID)
+            .count(),
+        0,
+        "a cleared cliff must not produce a wheel-track packet"
+    );
+    client.disconnect().unwrap();
+}
+
+#[test]
+fn failed_animation_start_releases_the_behavior() {
+    let robot = Robot::start();
+    let resources = Resources::new();
+    let mut client = Client::connect(robot.address, TIMEOUT).unwrap();
+    // No load_anims: playback fails at startup.
+    let mut brain = Brain::load(&resources.0, false, client.now()).unwrap();
+    let now = client.now();
+    assert!(
+        brain
+            .activate_behavior("Drive", None, &mut client, now)
+            .is_err()
+    );
+    assert_eq!(brain.current_behavior, None);
+    assert_eq!(brain.running_reaction, None);
 }

@@ -132,7 +132,7 @@ impl Brain {
         {
             result = client.cancel_anim();
         }
-        let stopped = client.stop_all_motors();
+        let stopped = client.stop_all_motors_retry(std::time::Duration::from_millis(500));
         result.and(stopped)
     }
     /// Whether the wheel tracks of a behavior may play now: fresh state, on the treads, not at a
@@ -154,7 +154,8 @@ impl Brain {
         }
         // The cliff reaction retreats from the edge it just found: that edge is known and
         // close by construction, so it must not filter the reaction's own wheel tracks.
-        if cliff_reaction {
+        // The exemption only holds while the cliff is still detected.
+        if cliff_reaction && flags & status::CLIFF_DETECTED != 0 {
             return true;
         }
         client.table_memory.can_turn(
@@ -163,6 +164,17 @@ impl Brain {
             state.pose_origin_id,
             client.now(),
         )
+    }
+    /// Whether a pending safety reaction still describes the robot. A cliff, pick up, or
+    /// fall that has already cleared must not fire late at the reaction tick.
+    fn reaction_still_valid(&self, trigger: &str, client: &Client) -> bool {
+        let flags = client.robot_state.as_ref().map(|s| s.status).unwrap_or(0);
+        match trigger {
+            "CliffDetected" => flags & status::CLIFF_DETECTED != 0,
+            "RobotPickedUp" => flags & status::IS_PICKED_UP != 0,
+            "RobotFalling" => flags & status::IS_FALLING != 0,
+            _ => true,
+        }
     }
     /// Stop at once when the robot is picked up, falling, at a cliff, or its state goes stale
     /// while a behavior may be driving the wheels. This runs on every update, not on the
@@ -220,22 +232,37 @@ impl Brain {
         let wheels = self.wheels_allowed(client, config.class_name == "ReactToCliff");
         self.current_behavior_wheels = wheels;
         let played = if wheels {
-            client.play_anim_group(&trigger)?
+            client.play_anim_group(&trigger)
         } else {
             let allowed: BTreeSet<String> = crate::anim::TRACKS
                 .iter()
                 .filter(|track| !WHEEL_TRACKS.contains(track))
                 .map(|track| track.to_string())
                 .collect();
-            client.play_anim_group_filtered(&trigger, Some(&allowed))?
+            client.play_anim_group_filtered(&trigger, Some(&allowed))
         };
-        if played.is_none() {
-            client.emit(Event::BehaviorDone);
+        match played {
+            Ok(Some(_)) => Ok(()),
+            Ok(None) => {
+                client.emit(Event::BehaviorDone);
+                Ok(())
+            }
+            Err(e) => {
+                // A behavior that fails to start must not keep the active slot.
+                self.current_behavior = None;
+                self.running_reaction = None;
+                self.current_behavior_wheels = false;
+                client.emit(Event::BehaviorDone);
+                Err(e)
+            }
         }
-        Ok(())
     }
     pub fn update(&mut self, client: &mut Client) -> Result<()> {
         let now = client.now();
+        // Safety first, on the latest state, before any fallible event handling: a cube
+        // light or animation error must not delay the stop.
+        self.safety_stop(client, now)?;
+        let mut deferred: Option<crate::Error> = None;
         let events: Vec<_> = client.drain_events().collect();
         for event in events {
             match event {
@@ -272,7 +299,11 @@ impl Brain {
                                     Some(connection.object_id),
                                     now,
                                 ) {
-                                    client.set_cube_lights(id, states, rotation, Some(128))?;
+                                    if let Err(e) =
+                                        client.set_cube_lights(id, states, rotation, Some(128))
+                                    {
+                                        deferred.get_or_insert(e);
+                                    }
                                 }
                             }
                         }
@@ -324,20 +355,32 @@ impl Brain {
         }
         self.mood.values(now);
         for (id, states, rotation) in self.cube_lights.update(now) {
-            client.set_cube_lights(id, states, rotation, Some(128))?;
+            if let Err(e) = client.set_cube_lights(id, states, rotation, Some(128)) {
+                deferred.get_or_insert(e);
+            }
         }
         if now - self.last_hiccup >= HICCUP_PERIOD {
             self.post_reaction("Hiccup", now);
             self.last_hiccup = now;
         }
         if now - self.last_tick < 1. {
-            return Ok(());
+            return deferred.map_or(Ok(()), Err);
         }
         self.last_tick = now;
         self.needs.update(now, &mut rand::thread_rng());
-        let context = self.context(client, now, false);
-        if let Some(entry) = self.reactions.check(&context).first().cloned() {
+        // Bounded: a wants-to-run entry is not consumed by check, so an invalidated one
+        // must not be retried forever.
+        for _ in 0..=self.reactions.entries.len() {
+            let context = self.context(client, now, false);
+            let Some(entry) = self.reactions.check(&context).first().cloned() else {
+                break;
+            };
+            if !self.reaction_still_valid(&entry.name, client) {
+                // Invalidated while pending: discarded, try the next pending reaction.
+                continue;
+            }
             self.activate_behavior(&entry.behavior_id, Some(entry.name), client, now)?;
+            break;
         }
         if self.freeplay && self.current_behavior.is_none() {
             let context = self.context(client, now, true);
@@ -363,7 +406,7 @@ impl Brain {
                 self.chosen_activity = activity;
             }
         }
-        Ok(())
+        deferred.map_or(Ok(()), Err)
     }
     pub fn stop(&mut self, client: &mut Client) -> Result<()> {
         self.freeplay = false;
@@ -372,15 +415,18 @@ impl Brain {
         }
         let now = client.now();
         self.stop_behavior(client, now)?;
+        let mut deferred: Option<crate::Error> = None;
         for (id, player) in &mut self.cube_lights.players {
             player.stop_all();
-            client.set_cube_lights(
+            if let Err(e) = client.set_cube_lights(
                 *id,
                 std::array::from_fn(|_| crate::lights::Color::OFF.solid(true)),
                 0,
                 Some(128),
-            )?;
+            ) {
+                deferred.get_or_insert(e);
+            }
         }
-        Ok(())
+        deferred.map_or(Ok(()), Err)
     }
 }

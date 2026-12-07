@@ -311,3 +311,50 @@ fn firmware_transfer_and_finalize_against_simulated_peer() {
     client.disconnect(TIMEOUT).unwrap();
     assert_eq!(peer.join().unwrap(), vec![0, 1, 2, 3, 65535]);
 }
+
+#[test]
+fn stop_uses_the_reserved_window_slot_and_disconnect_still_goes_out() {
+    let socket = UdpSocket::bind("127.0.0.1:0").unwrap();
+    socket.set_read_timeout(Some(TIMEOUT)).unwrap();
+    let address = socket.local_addr().unwrap();
+    let connecting = thread::spawn(move || Connection::connect(address, TIMEOUT));
+    let (reset, peer) = receive(&socket);
+    assert_eq!(reset.kind, FrameType::Reset);
+    send_robot(
+        &socket,
+        peer,
+        0,
+        OOB_SEQ,
+        vec![Connect::default().to_packet().unwrap()],
+    );
+    let mut connection = connecting.join().unwrap().unwrap();
+    // Fill every ordinary slot without acknowledging anything.
+    for _ in 0..61 {
+        connection.send(&SetRobotVolume::default()).unwrap();
+    }
+    assert!(matches!(
+        connection.send(&SetRobotVolume::default()),
+        Err(Error::WindowFull)
+    ));
+    // The emergency stop still fits in the reserved slot.
+    connection.send(&StopAllMotors::default()).unwrap();
+    assert_eq!(connection.pending(), 62);
+    // With even the reserved slot taken, disconnect goes out out-of-window rather
+    // than closing only locally.
+    let _ = connection.disconnect(Duration::ZERO);
+    socket
+        .set_read_timeout(Some(Duration::from_millis(500)))
+        .unwrap();
+    let mut saw_disconnect = false;
+    while let Ok((frame, _)) = std::panic::catch_unwind(|| receive(&socket)) {
+        if frame
+            .packets
+            .iter()
+            .any(|packet| packet.kind == PacketType::Disconnect)
+        {
+            saw_disconnect = true;
+            break;
+        }
+    }
+    assert!(saw_disconnect);
+}
