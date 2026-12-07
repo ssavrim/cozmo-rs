@@ -201,7 +201,6 @@ fn pickup_fall_or_cliff_stops_a_wheel_behavior_at_once() {
 }
 
 #[test]
-#[ignore = "bisecting CI failure"]
 fn cleared_cliff_sends_no_wheel_command() {
     let robot = Robot::start();
     let resources = Resources::new();
@@ -230,7 +229,6 @@ fn cleared_cliff_sends_no_wheel_command() {
 }
 
 #[test]
-#[ignore = "bisecting CI failure"]
 fn failed_animation_start_releases_the_behavior() {
     let robot = Robot::start();
     let resources = Resources::new();
