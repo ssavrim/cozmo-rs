@@ -361,9 +361,16 @@ impl Connection {
             let seq = self.send_window.push(packet.clone());
             match seq {
                 Ok(seq) => self.send_packets(seq, seq, vec![packet]),
-                // Last resort when even the reserved slot is taken: an out-of-window
-                // Disconnect is better than silently closing only locally.
-                Err(Error::WindowFull) => self.send_packets(OOB_SEQ, OOB_SEQ, vec![packet]),
+                // Last resort when even the reserved slot is taken: a Fin closing
+                // frame is better than silently closing only locally. (A Disconnect
+                // packet with an out-of-window sequence would not even parse.)
+                Err(Error::WindowFull) => self.send_frame(&Frame {
+                    kind: FrameType::Fin,
+                    first_seq: OOB_SEQ,
+                    seq: OOB_SEQ,
+                    ack: self.ack(),
+                    packets: vec![],
+                }),
                 Err(e) => Err(e),
             }
         } else {

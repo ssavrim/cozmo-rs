@@ -523,7 +523,6 @@ fn list_animations_gives_the_triggers_that_name_a_group() {
 }
 
 #[test]
-#[ignore = "bisecting CI failure"]
 fn stop_cancels_a_pending_connect() {
     // A silent peer: the connection attempt would otherwise block for five seconds.
     let silent = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
@@ -542,7 +541,6 @@ fn stop_cancels_a_pending_connect() {
 }
 
 #[test]
-#[ignore = "bisecting CI failure"]
 fn flood_is_rejected_but_stop_is_always_admitted() {
     let robot = Robot::start();
     let mut server = Server::start(&robot);

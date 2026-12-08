@@ -313,7 +313,6 @@ fn firmware_transfer_and_finalize_against_simulated_peer() {
 }
 
 #[test]
-#[ignore = "bisecting CI failure"]
 fn stop_uses_the_reserved_window_slot_and_disconnect_still_goes_out() {
     let socket = UdpSocket::bind("127.0.0.1:0").unwrap();
     socket.set_read_timeout(Some(TIMEOUT)).unwrap();
@@ -340,18 +339,21 @@ fn stop_uses_the_reserved_window_slot_and_disconnect_still_goes_out() {
     // The emergency stop still fits in the reserved slot.
     connection.send(&StopAllMotors::default()).unwrap();
     assert_eq!(connection.pending(), 62);
-    // With even the reserved slot taken, disconnect goes out out-of-window rather
-    // than closing only locally.
+    // With even the reserved slot taken, disconnect still emits a Fin closing
+    // frame rather than closing only locally.
     let _ = connection.disconnect(Duration::ZERO);
     socket
         .set_read_timeout(Some(Duration::from_millis(500)))
         .unwrap();
     let mut saw_disconnect = false;
-    while let Ok((frame, _)) = std::panic::catch_unwind(|| receive(&socket)) {
-        if frame
-            .packets
-            .iter()
-            .any(|packet| packet.kind == PacketType::Disconnect)
+    let mut bytes = [0; 2048];
+    while let Ok((n, _)) = socket.recv_from(&mut bytes) {
+        let frame = Frame::from_bytes(&bytes[..n]).unwrap();
+        if frame.kind == FrameType::Fin
+            || frame
+                .packets
+                .iter()
+                .any(|packet| packet.kind == PacketType::Disconnect)
         {
             saw_disconnect = true;
             break;
