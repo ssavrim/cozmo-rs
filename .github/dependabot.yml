@@ -1,0 +1,14 @@
+version: 2
+updates:
+  - package-ecosystem: cargo
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      cargo-minor-and-patch:
+        update-types: [minor, patch]
+  # Keeps the actions pinned by commit up to date.
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
