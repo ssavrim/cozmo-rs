@@ -24,7 +24,7 @@ zip = { version = "2.4.2", default-features = false, features = ["deflate"] }
 sha2 = "0.10"
 base64 = "0.22"
 rand = "0.8"
-quick-xml = "0.37"
+quick-xml = "0.41"
 ctrlc = "3.4.5"
 
 [lints.rust]

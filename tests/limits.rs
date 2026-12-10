@@ -462,3 +462,16 @@ fn a_capture_interface_cannot_be_an_option() {
         Err(Error::Invalid("capture arguments"))
     ));
 }
+
+#[test]
+fn xml_entities_stay_part_of_their_text_and_attributes() {
+    let root = cozmo::audiokinetic::InfoNode::parse(
+        "<a>\n  <b name=\"R&amp;D &#233;\">  salt &amp; pepper &lt;&#x41;&gt;  </b>\n</a>",
+    )
+    .unwrap();
+    let b = root.descendants("b")[0];
+    assert_eq!(b.text, "salt & pepper <A>");
+    assert_eq!(b.attributes["name"], "R&D é");
+    assert_eq!(root.descendants("a")[0].text, "");
+    assert!(cozmo::audiokinetic::InfoNode::parse("<a>&unknown;</a>").is_err());
+}

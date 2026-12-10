@@ -482,7 +482,6 @@ impl InfoNode {
     pub fn parse(text: &str) -> Result<Self> {
         use quick_xml::events::Event;
         let mut reader = quick_xml::Reader::from_str(text);
-        reader.config_mut().trim_text(true);
         let mut stack = vec![Self::default()];
         let mut nodes = 0;
         loop {
@@ -507,7 +506,7 @@ impl InfoNode {
                         let a = a.map_err(|e| Error::Detail(e.to_string()))?;
                         node.attributes.insert(
                             String::from_utf8_lossy(a.key.as_ref()).into_owned(),
-                            a.unescape_value()
+                            a.normalized_value(quick_xml::XmlVersion::Implicit1_0)
                                 .map_err(|e| Error::Detail(e.to_string()))?
                                 .into_owned(),
                         );
@@ -521,16 +520,32 @@ impl InfoNode {
                         stack.push(node);
                     }
                 }
-                Event::Text(e) => stack
-                    .last_mut()
-                    .unwrap()
-                    .text
-                    .push_str(&e.unescape().map_err(|e| Error::Detail(e.to_string()))?),
+                Event::Text(e) => stack.last_mut().unwrap().text.push_str(
+                    &e.xml10_content()
+                        .map_err(|e| Error::Detail(e.to_string()))?,
+                ),
+                // Entity references arrive apart from the surrounding text.
+                Event::GeneralRef(e) => {
+                    let text = &mut stack.last_mut().unwrap().text;
+                    if let Some(c) = e
+                        .resolve_char_ref()
+                        .map_err(|e| Error::Detail(e.to_string()))?
+                    {
+                        text.push(c);
+                    } else {
+                        let name = e.decode().map_err(|e| Error::Detail(e.to_string()))?;
+                        text.push_str(
+                            quick_xml::escape::resolve_predefined_entity(&name)
+                                .ok_or(Error::Invalid("XML entity"))?,
+                        );
+                    }
+                }
                 Event::End(_) => {
                     if stack.len() < 2 {
                         return Err(Error::Invalid("XML nesting"));
                     }
-                    let node = stack.pop().unwrap();
+                    let mut node = stack.pop().unwrap();
+                    node.text = node.text.trim().to_owned();
                     stack.last_mut().unwrap().children.push(node);
                 }
                 Event::Eof => break,
@@ -540,7 +555,9 @@ impl InfoNode {
         if stack.len() != 1 {
             return Err(Error::Truncated);
         }
-        Ok(stack.pop().unwrap())
+        let mut root = stack.pop().unwrap();
+        root.text = root.text.trim().to_owned();
+        Ok(root)
     }
     pub fn child(&self, name: &str) -> Option<&Self> {
         self.children.iter().find(|c| c.tag == name)

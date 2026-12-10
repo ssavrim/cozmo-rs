@@ -1,0 +1,15 @@
+# Advisories accepted for now, with the reason. Remove them with the upgrade.
+#
+# zip 2.4: the fixed releases (9.x) need a newer Rust than the supported 1.85.
+# The affected code is not used: entries are read one by one and written by
+# `resources.rs`, never through `ZipArchive::extract` or `ZipStreamReader`,
+# and the AES feature is disabled.
+[advisories]
+ignore = [
+    "RUSTSEC-2026-0367", # extract: SUID/SGID bits
+    "RUSTSEC-2026-0368", # extract: symlinks outside the destination
+    "RUSTSEC-2026-0369", # extract: permissions through symlinks
+    "RUSTSEC-2026-0429", # extract: abort on a large symlink entry
+    "RUSTSEC-2026-0545", # AES authentication
+    "RUSTSEC-2026-0548", # ZipStreamReader entry names
+]
