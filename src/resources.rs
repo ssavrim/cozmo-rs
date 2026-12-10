@@ -1,4 +1,9 @@
 //! Prepare and verify resources from the user's APK/XAPK/OBB, with bounded extraction.
+//!
+//! **No package signature is verified.** The only check on an APK is that the certificate
+//! embedded in it is Anki's ("certificate present"). That certificate is public and can be
+//! copied into a modified APK. The OBB, which holds the resources, is not covered by it at
+//! all; compare [`ResourceManifest::obb_matches_reference`] before trusting its content.
 use crate::{Error, Result, config};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -6,19 +11,27 @@ use sha2::{Digest, Sha256};
 use std::{
     collections::BTreeMap,
     fs::File,
-    io::{Read, Seek},
+    io::{BufReader, Read, Seek, SeekFrom},
     path::{Path, PathBuf},
 };
 use zip::ZipArchive;
 pub const MANIFEST_FORMAT: &str = "cozmo-rs.resources.v1";
 pub const MANIFEST_NAME: &str = "resources-manifest.json";
+/// SHA-256 of the certificate of Anki. Finding it in an APK does not authenticate the APK.
 pub const ANKI_SIGNER_SHA256: &str =
     "2f2e06275f965972119e72ffd4ac0a11f02a54cb28f21981a87c9499f535535a";
 pub const REFERENCE_APK_SHA256: &str =
     "6f9f0a889a4bb1d0bbc89c9fa509adc809d6946f86228fec56b97353585f8544";
 pub const REFERENCE_OBB_SHA256: &str =
     "0f86f75fa139bf492558f37a29073b7992f11834256ff636861f5ed184c6caef";
-pub const MAX_EXTRACTED_BYTES: u64 = 1 << 30;
+/// Disk budget of one preparation: XAPK members and extracted files together.
+pub const MAX_EXTRACTED_BYTES: u64 = 2 << 30;
+/// Largest decoded size of a single archive entry.
+pub const MAX_ENTRY_BYTES: u64 = 1 << 30;
+/// Largest number of entries in an archive.
+pub const MAX_ARCHIVE_ENTRIES: usize = 100_000;
+const MAX_MANIFEST_BYTES: u64 = 1 << 20;
+const MAX_ENGINE_BYTES: u64 = 128 << 20;
 const REQUIRED: [&str; 4] = [
     "resources.txt",
     "cozmo_resources/config/cozmo_anim.fbs",
@@ -31,7 +44,16 @@ pub struct ResourceManifest {
     pub version_code: Option<u32>,
     pub apk_sha256: Option<String>,
     pub obb_sha256: String,
-    pub signer_sha256: Option<String>,
+    /// SHA-256 of the first certificate found in the APK. It only says that this
+    /// certificate is present in the archive, not that it signed the content.
+    #[serde(default, alias = "signer_sha256")]
+    pub apk_certificate_sha256: Option<String>,
+    /// Always false: APK signatures (v1 or v2) are not verified.
+    #[serde(default)]
+    pub apk_signature_verified: bool,
+    /// Whether the OBB, the source of the resources, is byte for byte the reference one.
+    #[serde(default)]
+    pub obb_matches_reference: bool,
     pub prepared_at: String,
     pub tool_version: String,
     pub counts: BTreeMap<String, usize>,
@@ -49,6 +71,8 @@ pub struct PrepareOptions {
     pub force: bool,
     pub include_firmware: bool,
     pub allow_other_version: bool,
+    /// Accept an APK in which Anki's certificate is not present. The presence check is
+    /// not a signature verification.
     pub allow_other_signer: bool,
 }
 pub fn resource_root() -> PathBuf {
@@ -72,7 +96,14 @@ pub fn load_manifest(root: impl AsRef<Path>) -> Result<Option<ResourceManifest>>
     if !path.exists() {
         return Ok(None);
     }
-    let manifest: ResourceManifest = serde_json::from_slice(&std::fs::read(path)?)?;
+    let mut bytes = vec![];
+    File::open(path)?
+        .take(MAX_MANIFEST_BYTES + 1)
+        .read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > MAX_MANIFEST_BYTES {
+        return Err(Error::LengthOverflow);
+    }
+    let manifest: ResourceManifest = serde_json::from_slice(&bytes)?;
     if manifest.format != MANIFEST_FORMAT {
         return Err(Error::Invalid("resource manifest format"));
     }
@@ -195,6 +226,60 @@ pub fn verify(root: impl AsRef<Path>) -> Result<Vec<String>> {
     }
     Ok(problems)
 }
+/// Open an archive, refusing too many entries and entries that share a name.
+fn open_archive(path: &Path) -> Result<ZipArchive<File>> {
+    let archive = ZipArchive::new(File::open(path)?)?;
+    if archive.len() > MAX_ARCHIVE_ENTRIES {
+        return Err(Error::LengthOverflow);
+    }
+    // The zip crate silently keeps only the last of two entries with the same name, so
+    // count the records of the central directory ourselves.
+    let mut file = BufReader::new(File::open(path)?);
+    file.seek(SeekFrom::Start(archive.central_directory_start()))?;
+    let mut records = 0;
+    let mut header = [0; 46];
+    while file.read_exact(&mut header).is_ok() && header.starts_with(b"PK\x01\x02") {
+        records += 1;
+        if records > MAX_ARCHIVE_ENTRIES {
+            return Err(Error::LengthOverflow);
+        }
+        // Skip the name, the extra field and the comment.
+        let skip = [28, 30, 32]
+            .iter()
+            .map(|&i| i64::from(u16::from_le_bytes([header[i], header[i + 1]])))
+            .sum();
+        file.seek_relative(skip)?;
+    }
+    if records != archive.len() {
+        return Err(Error::Invalid("duplicate archive entry"));
+    }
+    Ok(archive)
+}
+/// Take an entry of `size` decoded bytes from the remaining disk budget.
+fn charge(budget: &mut u64, size: u64) -> Result<()> {
+    if size > MAX_ENTRY_BYTES {
+        return Err(Error::LengthOverflow);
+    }
+    *budget = budget.checked_sub(size).ok_or(Error::LengthOverflow)?;
+    Ok(())
+}
+/// Write an archive entry to a new file, within the budget.
+fn copy_entry(entry: &mut zip::read::ZipFile<'_>, target: &Path, budget: &mut u64) -> Result<()> {
+    let size = entry.size();
+    charge(budget, size)?;
+    let mut out = File::options()
+        .write(true)
+        .create_new(true)
+        .open(target)
+        .map_err(|e| match e.kind() {
+            std::io::ErrorKind::AlreadyExists => Error::Invalid("duplicate archive entry"),
+            _ => e.into(),
+        })?;
+    if std::io::copy(&mut entry.take(size + 1), &mut out)? != size {
+        return Err(Error::Truncated);
+    }
+    Ok(())
+}
 fn member<R: Read + Seek>(z: &mut ZipArchive<R>, name: &str, limit: u64) -> Result<Vec<u8>> {
     let mut file = z.by_name(name)?;
     if file.size() > limit {
@@ -252,16 +337,10 @@ fn extract<R: Read + Seek>(
             std::fs::create_dir_all(target)?;
             continue;
         }
-        *budget = budget.checked_sub(f.size()).ok_or(Error::LengthOverflow)?;
         if let Some(parent) = target.parent() {
             std::fs::create_dir_all(parent)?;
         }
-        let size = f.size();
-        let mut out = File::create(target)?;
-        let copied = std::io::copy(&mut (&mut f).take(size + 1), &mut out)?;
-        if copied != size {
-            return Err(Error::Truncated);
-        }
+        copy_entry(&mut f, &target, budget)?;
     }
     Ok(())
 }
@@ -289,6 +368,8 @@ fn der(data: &[u8], at: usize) -> Result<(u8, usize, usize)> {
         .ok_or(Error::Truncated)?;
     Ok((tag, pos, end))
 }
+/// Certificates listed in a PKCS#7 signature block. Nothing is verified: neither the
+/// signature nor what it covers.
 pub fn signer_certificates(data: &[u8]) -> Result<Vec<Vec<u8>>> {
     let (tag, start, end) = der(data, 0)?;
     if tag != 0x30 {
@@ -322,7 +403,8 @@ pub fn signer_certificates(data: &[u8]) -> Result<Vec<Vec<u8>>> {
     }
     Ok(vec![])
 }
-fn signer<R: Read + Seek>(z: &mut ZipArchive<R>) -> Result<Option<String>> {
+/// SHA-256 of the first certificate present under `META-INF/`. No signature is checked.
+fn embedded_certificate<R: Read + Seek>(z: &mut ZipArchive<R>) -> Result<Option<String>> {
     let names: Vec<_> = z
         .file_names()
         .filter(|s| {
@@ -340,6 +422,18 @@ fn signer<R: Read + Seek>(z: &mut ZipArchive<R>) -> Result<Option<String>> {
         }
     }
     Ok(None)
+}
+/// Version code declared by an XAPK manifest, as a number or a decimal string.
+/// A value that does not fit is rejected rather than truncated or replaced.
+fn declared_version_code(value: &Value) -> Result<Option<u32>> {
+    let code = match value {
+        Value::Null => return Ok(None),
+        Value::Number(n) => n.as_u64().and_then(|n| u32::try_from(n).ok()),
+        Value::String(s) => s.parse().ok(),
+        _ => None,
+    };
+    code.map(Some)
+        .ok_or(Error::Invalid("resource version code"))
 }
 fn utc_timestamp() -> String {
     let seconds = std::time::SystemTime::now()
@@ -363,6 +457,10 @@ fn utc_timestamp() -> String {
         seconds % 60
     )
 }
+/// Extract the resources of an XAPK, APK (with its OBB) or OBB into the destination.
+///
+/// The version is the one the package declares, and no signature is verified: see the
+/// module documentation.
 pub fn prepare(source: impl AsRef<Path>, options: &PrepareOptions) -> Result<ResourceManifest> {
     let source = source.as_ref();
     let dest = options.dest.clone().unwrap_or_else(resource_root);
@@ -370,7 +468,8 @@ pub fn prepare(source: impl AsRef<Path>, options: &PrepareOptions) -> Result<Res
         return Err(Error::Invalid("nonempty resource destination; use force"));
     }
     let work = crate::audio::TempDir::new()?;
-    let mut zip = ZipArchive::new(File::open(source)?)?;
+    let mut zip = open_archive(source)?;
+    let mut budget = MAX_EXTRACTED_BYTES;
     let names: Vec<_> = zip.file_names().map(str::to_string).collect();
     let mut apk = None;
     let mut obb = options.obb.clone();
@@ -380,18 +479,12 @@ pub fn prepare(source: impl AsRef<Path>, options: &PrepareOptions) -> Result<Res
         if obb.is_some() {
             return Err(Error::Invalid("XAPK already contains OBB"));
         }
-        let manifest: Value = serde_json::from_slice(&member(&mut zip, "manifest.json", 1 << 20)?)?;
+        let manifest: Value =
+            serde_json::from_slice(&member(&mut zip, "manifest.json", MAX_MANIFEST_BYTES)?)?;
         if manifest["package_name"] != "com.anki.cozmo" {
             return Err(Error::Invalid("application package"));
         }
-        version_code = manifest["version_code"]
-            .as_u64()
-            .map(|n| n as u32)
-            .or_else(|| {
-                manifest["version_code"]
-                    .as_str()
-                    .and_then(|s| s.parse().ok())
-            });
+        version_code = declared_version_code(&manifest["version_code"])?;
         version_name = manifest["version_name"].as_str().map(str::to_string);
         for (ext, target) in [(".apk", &mut apk), (".obb", &mut obb)] {
             let name = names
@@ -406,14 +499,7 @@ pub fn prepare(source: impl AsRef<Path>, options: &PrepareOptions) -> Result<Res
                     .and_then(|s| s.to_str())
                     .ok_or(Error::Invalid("OBB member name"))?
             });
-            let mut f = zip.by_name(name)?;
-            if f.size() > MAX_EXTRACTED_BYTES {
-                return Err(Error::LengthOverflow);
-            }
-            std::io::copy(
-                &mut (&mut f).take(MAX_EXTRACTED_BYTES + 1),
-                &mut File::create(&path)?,
-            )?;
+            copy_entry(&mut zip.by_name(name)?, &path, &mut budget)?;
             *target = Some(path);
         }
     } else if names.iter().any(|n| n == "AndroidManifest.xml") {
@@ -445,25 +531,31 @@ pub fn prepare(source: impl AsRef<Path>, options: &PrepareOptions) -> Result<Res
         }
         warnings.push("Resource version differs from 1204".into());
     }
-    let mut signer_sha256 = None;
+    let mut apk_certificate_sha256 = None;
     let mut apk_sha256 = None;
     if let Some(path) = &apk {
         apk_sha256 = Some(sha256_file(path)?);
-        let mut z = ZipArchive::new(File::open(path)?)?;
-        signer_sha256 = signer(&mut z)?;
-        if signer_sha256.as_deref() != Some(ANKI_SIGNER_SHA256) {
+        apk_certificate_sha256 = embedded_certificate(&mut open_archive(path)?)?;
+        if apk_certificate_sha256.as_deref() != Some(ANKI_SIGNER_SHA256) {
             if !options.allow_other_signer {
-                return Err(Error::Invalid("APK signer"));
+                return Err(Error::Invalid(
+                    "APK certificate: Anki certificate not present",
+                ));
             }
-            warnings.push("APK signer differs from Anki certificate".into());
+            warnings.push("Anki certificate not present in the APK".into());
         }
+        warnings.push(
+            "APK signature not verified (certificate presence only): content may be modified"
+                .into(),
+        );
         if apk_sha256.as_deref() != Some(REFERENCE_APK_SHA256) {
             warnings.push("APK differs from reference package".into());
         }
     }
     let obb_sha256 = sha256_file(&obb)?;
-    if obb_sha256 != REFERENCE_OBB_SHA256 {
-        warnings.push("OBB differs from reference package".into());
+    let obb_matches_reference = obb_sha256 == REFERENCE_OBB_SHA256;
+    if !obb_matches_reference {
+        warnings.push("OBB differs from reference package: resources are unverified".into());
     }
     let parent = dest
         .parent()
@@ -476,9 +568,8 @@ pub fn prepare(source: impl AsRef<Path>, options: &PrepareOptions) -> Result<Res
     ));
     std::fs::create_dir(&staging)?;
     let result = (|| {
-        let mut budget = MAX_EXTRACTED_BYTES;
         extract(
-            &mut ZipArchive::new(File::open(&obb)?)?,
+            &mut open_archive(&obb)?,
             &staging,
             true,
             options.include_firmware,
@@ -487,7 +578,7 @@ pub fn prepare(source: impl AsRef<Path>, options: &PrepareOptions) -> Result<Res
         let audio_zip = staging.join("cozmo_resources/sound/AudioAssets.zip");
         if audio_zip.is_file() {
             extract(
-                &mut ZipArchive::new(File::open(&audio_zip)?)?,
+                &mut open_archive(&audio_zip)?,
                 &staging.join("cozmo_resources/sound/AudioAssets"),
                 false,
                 false,
@@ -501,8 +592,8 @@ pub fn prepare(source: impl AsRef<Path>, options: &PrepareOptions) -> Result<Res
             }
         }
         if let Some(apk) = &apk {
-            let mut z = ZipArchive::new(File::open(apk)?)?;
-            match member(&mut z, crate::markers::ENGINE_LIBRARY, MAX_EXTRACTED_BYTES)
+            let mut z = open_archive(apk)?;
+            match member(&mut z, crate::markers::ENGINE_LIBRARY, MAX_ENGINE_BYTES)
                 .and_then(|engine| crate::markers::MarkerLibrary::extract(&engine, true))
             {
                 Ok(library) => library.save(staging.join(crate::markers::LIBRARY_FILENAME))?,
@@ -517,7 +608,9 @@ pub fn prepare(source: impl AsRef<Path>, options: &PrepareOptions) -> Result<Res
             version_code,
             apk_sha256,
             obb_sha256,
-            signer_sha256,
+            apk_certificate_sha256,
+            apk_signature_verified: false,
+            obb_matches_reference,
             prepared_at: utc_timestamp(),
             tool_version: env!("CARGO_PKG_VERSION").into(),
             counts: counts(&staging)?,
@@ -552,4 +645,20 @@ pub fn prepare(source: impl AsRef<Path>, options: &PrepareOptions) -> Result<Res
     })();
     let _ = std::fs::remove_dir_all(staging);
     result
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn entry_and_total_sizes_are_bounded() {
+        let mut budget = MAX_EXTRACTED_BYTES;
+        assert!(matches!(
+            charge(&mut budget, MAX_ENTRY_BYTES + 1),
+            Err(Error::LengthOverflow)
+        ));
+        charge(&mut budget, MAX_ENTRY_BYTES).unwrap();
+        charge(&mut budget, MAX_ENTRY_BYTES).unwrap();
+        assert!(matches!(charge(&mut budget, 1), Err(Error::LengthOverflow)));
+    }
 }
