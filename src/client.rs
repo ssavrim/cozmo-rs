@@ -714,7 +714,9 @@ impl Client {
         self.animation.play_audio(packets)
     }
     pub fn play_audio(&mut self, path: impl AsRef<std::path::Path>) -> Result<()> {
-        self.play_audio_packets(crate::audio::decode_wav(&std::fs::read(path)?)?)
+        // One minute of CD-quality stereo is about 10 MiB.
+        let wav = crate::config::read_capped(path, 64 << 20)?;
+        self.play_audio_packets(crate::audio::decode_wav(&wav)?)
     }
     pub fn play_wem(&mut self, path: impl AsRef<std::path::Path>, decoder: &str) -> Result<()> {
         self.play_audio_packets(crate::audio::load_wem(path, decoder)?)

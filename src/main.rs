@@ -1,5 +1,6 @@
 //! The `cozmo` command-line tool.
 use cozmo::{Error, Result};
+use std::io::Read as _;
 use std::{collections::BTreeMap, net::SocketAddr, path::PathBuf, time::Duration};
 
 const MAX_SECONDS: u64 = 3600;
@@ -117,6 +118,21 @@ impl<'a> Arguments<'a> {
     }
 }
 
+const MAX_PCAP_BYTES: u64 = 256 << 20;
+const MAX_FIRMWARE_BYTES: u64 = 16 << 20;
+
+/// Read a file named on the command line without letting its size exhaust memory.
+fn read_input(path: &str, limit: u64) -> cozmo::Result<Vec<u8>> {
+    let mut bytes = Vec::new();
+    std::fs::File::open(path)?
+        .take(limit + 1)
+        .read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > limit {
+        return Err(Error::LengthOverflow);
+    }
+    Ok(bytes)
+}
+
 fn main() {
     if let Err(e) = ctrlc::set_handler(cozmo::run::request_shutdown) {
         eprintln!("cozmo signal handler: {e}");
@@ -232,7 +248,8 @@ fn run() -> Result<()> {
         }
         "dump" => {
             let args = Arguments::parse(raw, 1..=1, &[], &[])?;
-            let frames = cozmo::capture::read_pcap(&std::fs::read(args.positional[0])?)?;
+            let frames =
+                cozmo::capture::read_pcap(&read_input(args.positional[0], MAX_PCAP_BYTES)?)?;
             for frame in frames {
                 println!(
                     "{:.6} {:?} seq={} ack={}",
@@ -247,7 +264,8 @@ fn run() -> Result<()> {
             let args = Arguments::parse(raw, 1..=1, &["--address"], &["--timed", "--yes"])?;
             args.confirm("replay")?;
             let address = args.address()?;
-            let frames = cozmo::capture::read_pcap(&std::fs::read(args.positional[0])?)?;
+            let frames =
+                cozmo::capture::read_pcap(&read_input(args.positional[0], MAX_PCAP_BYTES)?)?;
             let mut client = cozmo::Client::connect(address, Duration::from_secs(5))?;
             let count =
                 cozmo::capture::replay(client.connection_mut(), &frames, args.has("--timed"))?;
@@ -282,7 +300,7 @@ fn run() -> Result<()> {
         {
             Some(("signature", raw)) => {
                 let args = Arguments::parse(raw, 1..=1, &[], &[])?;
-                let bytes = std::fs::read(args.positional[0])?;
+                let bytes = read_input(args.positional[0], MAX_FIRMWARE_BYTES)?;
                 let signature = cozmo::firmware::signature(&bytes)?;
                 println!("{}", serde_json::to_string_pretty(&signature)?);
             }
@@ -290,7 +308,7 @@ fn run() -> Result<()> {
                 let args = Arguments::parse(raw, 1..=1, &["--address"], &["--yes"])?;
                 args.confirm("firmware update")?;
                 let address = args.address()?;
-                let bytes = std::fs::read(args.positional[0])?;
+                let bytes = read_input(args.positional[0], MAX_FIRMWARE_BYTES)?;
                 cozmo::firmware::signature(&bytes)?;
                 let mut connection =
                     cozmo::connection::Connection::connect(address, Duration::from_secs(5))?;

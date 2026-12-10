@@ -194,3 +194,25 @@ fn cli_converts_animation_files_and_previews_faces() {
     assert_eq!(image::open(png).unwrap().to_luma8().dimensions(), (128, 64));
     std::fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn oversized_input_files_are_refused() {
+    let path = std::env::temp_dir().join(format!("cozmo-oversized-{}.safe", std::process::id()));
+    // A sparse file: only its length matters.
+    std::fs::File::create(&path)
+        .unwrap()
+        .set_len((16 << 20) + 1)
+        .unwrap();
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_cozmo"))
+        .args(["firmware", "signature"])
+        .arg(&path)
+        .output()
+        .unwrap();
+    std::fs::remove_file(&path).unwrap();
+    assert!(!output.status.success());
+    let error = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        error.to_lowercase().contains("length") || error.to_lowercase().contains("large"),
+        "{error}"
+    );
+}
