@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, HashSet},
     fs::File,
     io::{BufReader, Read, Seek, SeekFrom},
     path::{Path, PathBuf},
@@ -263,18 +263,11 @@ fn charge(budget: &mut u64, size: u64) -> Result<()> {
     *budget = budget.checked_sub(size).ok_or(Error::LengthOverflow)?;
     Ok(())
 }
-/// Write an archive entry to a new file, within the budget.
+/// Write an archive entry to a file, within the budget.
 fn copy_entry(entry: &mut zip::read::ZipFile<'_>, target: &Path, budget: &mut u64) -> Result<()> {
     let size = entry.size();
     charge(budget, size)?;
-    let mut out = File::options()
-        .write(true)
-        .create_new(true)
-        .open(target)
-        .map_err(|e| match e.kind() {
-            std::io::ErrorKind::AlreadyExists => Error::Invalid("duplicate archive entry"),
-            _ => e.into(),
-        })?;
+    let mut out = File::create(target)?;
     if std::io::copy(&mut entry.take(size + 1), &mut out)? != size {
         return Err(Error::Truncated);
     }
@@ -299,6 +292,8 @@ fn extract<R: Read + Seek>(
     firmware: bool,
     budget: &mut u64,
 ) -> Result<()> {
+    // Files written from this archive. One from an earlier archive may be replaced.
+    let mut written = HashSet::new();
     for i in 0..z.len() {
         let mut f = z.by_index(i)?;
         let name = f.name().to_string();
@@ -336,6 +331,9 @@ fn extract<R: Read + Seek>(
         if f.is_dir() {
             std::fs::create_dir_all(target)?;
             continue;
+        }
+        if !written.insert(target.clone()) {
+            return Err(Error::Invalid("duplicate archive entry"));
         }
         if let Some(parent) = target.parent() {
             std::fs::create_dir_all(parent)?;

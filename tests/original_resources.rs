@@ -186,6 +186,30 @@ fn two_entries_for_one_file_are_rejected() {
 }
 
 #[test]
+fn the_audio_archive_may_replace_a_file_of_the_obb() {
+    let tmp = Temp::new();
+    let audio = archive(&[("SoundbanksInfo.xml", b"<FromAudioArchive/>")]);
+    let data = archive(&[
+        ("assets/resources.txt", b"version"),
+        ("assets/cozmo_resources/config/cozmo_anim.fbs", b"table T{}"),
+        ("assets/cozmo_resources/assets/animations/test.bin", b"bin"),
+        (
+            "assets/cozmo_resources/sound/AudioAssets/SoundbanksInfo.xml",
+            b"<SoundBanksInfo/>",
+        ),
+        ("assets/cozmo_resources/sound/AudioAssets.zip", &audio),
+    ]);
+    let source = tmp.0.join("main.1204.com.anki.cozmo.obb");
+    std::fs::write(&source, data).unwrap();
+    let dest = tmp.0.join("assets");
+    prepare(&source, &dest).unwrap();
+    assert_eq!(
+        std::fs::read(resources::audio_dir(&dest).join("SoundbanksInfo.xml")).unwrap(),
+        b"<FromAudioArchive/>"
+    );
+}
+
+#[test]
 fn archives_with_too_many_entries_are_rejected() {
     let tmp = Temp::new();
     let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));

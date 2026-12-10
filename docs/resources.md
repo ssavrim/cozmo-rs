@@ -28,8 +28,8 @@ changes made *after* preparation; it says nothing about the origin of the files.
 
 - 2 GiB of disk per preparation, XAPK members and extracted files together;
 - 1 GiB per archive entry, 128 MiB for the engine library read from the APK;
-- 100,000 entries per archive; two entries with the same name or the same
-  target file are refused;
+- 100,000 entries per archive; two entries of one archive with the same name or
+  the same target file are refused;
 - 1 MiB for the manifests.
 
 ## Firmware images
