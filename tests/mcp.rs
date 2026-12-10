@@ -137,7 +137,7 @@ fn animation_leaves_the_wheels_alone_by_default() {
         let result = c.call("play_animation", &json!({"name":"go"})).unwrap();
         assert_eq!(
             result,
-            json!({"animation":"go","clip":"go_01","wheels":false,"finished":true,"stopped_by":null})
+            json!({"animation":"go","clip":"go_01","duration_ms":1100,"wheels":false,"finished":true,"stopped_by":null})
         );
         // The end of the first animation is not taken for the end of the second.
         assert!(start.elapsed() > Duration::from_millis(900));
@@ -167,6 +167,64 @@ fn animations_that_cannot_play_are_refused_at_once() {
 }
 
 #[test]
+fn clip_longer_than_the_completion_margin_plays_in_full() {
+    let robot = Robot::start();
+    let resources = Resources::new(1);
+    let mut c = controller(&robot, &resources, false);
+    let client = c.client.as_mut().unwrap();
+    client.load_anims(&resources.0).unwrap();
+    let frames = &mut client
+        .animation_library
+        .as_mut()
+        .unwrap()
+        .clips
+        .get_mut("go_01")
+        .unwrap()
+        .keyframes;
+    frames.retain(|frame| frame.track == "HeadAngleKeyFrame" && frame.at() == 0);
+    frames[0].data["durationTime_ms"] = json!(1000);
+    // This would have cut the clip short when the limit was used as the entire timeout.
+    c.limits.animation_seconds = 0.25;
+    let start = Instant::now();
+    let result = c.play_animation("go", false).unwrap();
+    assert_eq!(result["duration_ms"], 1000);
+    assert_eq!(result["finished"], true);
+    assert!(result["stopped_by"].is_null());
+    assert!(start.elapsed() >= Duration::from_secs(1));
+}
+
+#[test]
+fn invalid_limits_are_rejected_before_acting() {
+    let mut c = RobotController::new("127.0.0.1:41000".into(), true);
+    for value in [-1., f64::NAN, f64::INFINITY] {
+        c.limits.max_drive_mm = value;
+        assert!(
+            c.drive(10., None)
+                .unwrap_err()
+                .to_string()
+                .contains("max_drive_mm")
+        );
+        c.limits = Default::default();
+        c.limits.max_turn_deg = value;
+        assert!(
+            c.turn(10.)
+                .unwrap_err()
+                .to_string()
+                .contains("max_turn_deg")
+        );
+        c.limits = Default::default();
+        c.limits.animation_seconds = value;
+        assert!(
+            c.play_animation("go", false)
+                .unwrap_err()
+                .to_string()
+                .contains("animation_seconds")
+        );
+        c.limits = Default::default();
+    }
+}
+
+#[test]
 fn animation_that_does_not_end_is_cancelled() {
     let mut robot = Robot::start();
     robot.animations_end.store(false, Ordering::SeqCst);
@@ -175,28 +233,39 @@ fn animation_that_does_not_end_is_cancelled() {
     c.limits.animation_seconds = 0.5;
     let result = c.play_animation("go", false).unwrap();
     assert_eq!(result["finished"], false);
-    assert!(result["stopped_by"].is_null());
+    assert_eq!(result["stopped_by"], "timeout");
+    assert_eq!(result["duration_ms"], 1100);
     c.disconnect().unwrap();
-    // One before the animation, one to cancel it.
-    assert_eq!(count(&robot.commands(), EndAnimation::ID), 2);
+    // The usual start/end pair is followed by a cancellation.
+    assert_eq!(count(&robot.commands(), EndAnimation::ID), 3);
 }
 
 #[test]
-fn stop_ends_an_animation() {
+fn stop_interrupts_a_long_animation_over_stdio() {
     let robot = Robot::start();
-    let resources = Resources::new(5);
-    let mut c = controller(&robot, &resources, false);
-    let cancelled = c.cancelled.clone();
-    let interrupt = thread::spawn(move || {
-        thread::sleep(Duration::from_millis(300));
-        cancelled.store(true, Ordering::SeqCst);
-    });
+    let resources = Resources::new(25);
+    let mut server = Server::start_with(robot.address.to_string(), Some(&resources));
+    server.send("connect", json!({}));
+    server.receive();
+    server.send("play_animation", json!({"name":"go","wheels":true}));
     let start = Instant::now();
-    let result = c.play_animation("go", false).unwrap();
+    loop {
+        if count(&robot.commands_snapshot(), AnimBody::ID) != 0 {
+            break;
+        }
+        assert!(
+            start.elapsed() < Duration::from_secs(2),
+            "animation never started"
+        );
+    }
+    let stop = Instant::now();
+    server.send("stop", json!({}));
+    let result = server.receive();
     assert_eq!(result["stopped_by"], "stop");
     assert_eq!(result["finished"], false);
-    assert!(start.elapsed() < Duration::from_secs(2));
-    interrupt.join().unwrap();
+    assert_eq!(result["duration_ms"], 25_100);
+    assert_eq!(server.receive()["stopped"], true);
+    assert!(stop.elapsed() < Duration::from_secs(2));
 }
 
 #[test]
@@ -254,6 +323,95 @@ fn animation_with_wheels_needs_a_clear_distance_from_a_known_edge() {
     assert_eq!(c.play_animation("go", false).unwrap()["finished"], true);
 }
 
+#[test]
+fn wheel_animation_stops_as_the_robot_approaches_a_known_edge() {
+    use cozmo::connection::Connection;
+
+    // This peer lets the test change the reported pose when the first body frame arrives.
+    let mut peer = Connection::listen("127.0.0.1:41001").unwrap();
+    let address = peer.local_addr().unwrap();
+    let simulated = thread::spawn(move || {
+        let start = Instant::now();
+        let mut pose_x = 0.;
+        let mut announced = false;
+        let mut synced = false;
+        let mut last_state = Instant::now();
+        let mut stopped_after_moving = false;
+        while start.elapsed() < Duration::from_secs(4) {
+            if let Some(packet) = peer.poll(Duration::from_millis(5)).unwrap() {
+                if packet.kind == PacketType::Disconnect {
+                    return stopped_after_moving;
+                } else if packet.id == Enable::ID && !synced {
+                    peer.send(&BodyInfo::default()).unwrap();
+                } else if packet.id == SyncTime::ID {
+                    synced = true;
+                } else if packet.parse::<AnimBody>().is_ok_and(|body| body.speed > 0) {
+                    pose_x = 75.;
+                } else if packet.id == StopAllMotors::ID && pose_x > 0. {
+                    stopped_after_moving = true;
+                }
+            }
+            if peer.state() == cozmo::connection::State::Connected && !announced {
+                peer.send(&FirmwareSignature {
+                    signature: r#"{"version":2381}"#.into(),
+                    ..Default::default()
+                })
+                .unwrap();
+                announced = true;
+            }
+            if synced && last_state.elapsed() >= Duration::from_millis(20) {
+                peer.send(&RobotState {
+                    pose_x,
+                    ..Default::default()
+                })
+                .unwrap();
+                last_state = Instant::now();
+            }
+        }
+        stopped_after_moving
+    });
+    let resources = Resources::new(25);
+    let mut c = RobotController::new(address.to_string(), true);
+    c.resources = resources.0.clone();
+    c.connect().unwrap();
+    let client = c.client.as_mut().unwrap();
+    client.table_memory.note_edge(155., 0., 0., 0, client.now());
+    let result = c.play_animation("go", true).unwrap();
+    assert_eq!(result["stopped_by"], "known edge");
+    assert_eq!(result["finished"], false);
+    c.disconnect().unwrap();
+    assert!(simulated.join().unwrap());
+}
+
+#[test]
+fn wheel_animation_checks_floor_before_sending_a_reverse_frame() {
+    let mut robot = Robot::start();
+    let resources = Resources::new(25);
+    let mut c = controller(&robot, &resources, true);
+    let client = c.client.as_mut().unwrap();
+    client.load_anims(&resources.0).unwrap();
+    let body = client
+        .animation_library
+        .as_mut()
+        .unwrap()
+        .clips
+        .get_mut("go_01")
+        .unwrap()
+        .keyframes
+        .iter_mut()
+        .find(|frame| frame.track == "BodyMotionKeyFrame")
+        .unwrap();
+    body.data["triggerTime_ms"] = json!(150);
+    body.data["speed"] = json!(-50);
+    let result = c.play_animation("go", true).unwrap();
+    assert_eq!(result["stopped_by"], "unknown floor");
+    assert_eq!(result["finished"], false);
+    c.disconnect().unwrap();
+    let commands = robot.commands();
+    assert_eq!(count(&commands, StartAnimation::ID), 1);
+    assert_eq!(count(&commands, AnimBody::ID), 0);
+}
+
 /// `cozmo mcp` on its standard input and output.
 struct Server {
     child: Child,
@@ -267,9 +425,17 @@ impl Server {
         Self::start_at(robot.address.to_string())
     }
     fn start_at(address: String) -> Self {
-        let mut child = Command::new(env!("CARGO_BIN_EXE_cozmo"))
+        Self::start_with(address, None)
+    }
+    fn start_with(address: String, resources: Option<&Resources>) -> Self {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_cozmo"));
+        command
             .args(["mcp", "--allow-drive", "--no-edge-guard", "--address"])
-            .arg(address)
+            .arg(address);
+        if let Some(resources) = resources {
+            command.arg("--resources").arg(&resources.0);
+        }
+        let mut child = command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .spawn()

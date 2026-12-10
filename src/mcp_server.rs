@@ -1,10 +1,15 @@
 //! Bounded robot tools and MCP 2025-11-25 JSON-RPC over stdio.
 use crate::{
-    Client, Error, Result, lights::Color, protocol::TurnInPlaceAtAngularSpeed, robot::status,
+    Client, Error, Result,
+    anim::PreprocessedClip,
+    anim_controller::LEAD_FRAMES,
+    lights::Color,
+    protocol::{AnimBody, Message, TurnInPlaceAtAngularSpeed},
+    robot::status,
 };
 use serde_json::{Value, json};
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     io::BufRead,
     path::PathBuf,
     time::{Duration, Instant},
@@ -32,7 +37,7 @@ pub struct Limits {
     pub max_turn_deg: f64,
     pub turn_speed_dps: f64,
     pub max_seconds: f64,
-    /// Longest wait for the end of an animation.
+    /// Extra time for animation scheduling and the completion report, in seconds.
     pub animation_seconds: f64,
 }
 impl Default for Limits {
@@ -44,10 +49,122 @@ impl Default for Limits {
             max_turn_deg: 180.,
             turn_speed_dps: 60.,
             max_seconds: 6.,
-            animation_seconds: 20.,
+            animation_seconds: 2.,
         }
     }
 }
+impl Limits {
+    fn validate(&self) -> Result<Duration> {
+        for (name, value) in [
+            ("max_drive_mm", self.max_drive_mm),
+            ("max_turn_deg", self.max_turn_deg),
+            ("max_seconds", self.max_seconds),
+            ("animation_seconds", self.animation_seconds),
+        ] {
+            if !value.is_finite() || value < 0. {
+                return Err(Error::Detail(format!(
+                    "{name} must be finite and nonnegative"
+                )));
+            }
+        }
+        for (name, value) in [
+            ("max_speed_mmps", self.max_speed_mmps),
+            ("default_speed_mmps", self.default_speed_mmps),
+            ("turn_speed_dps", self.turn_speed_dps),
+        ] {
+            if !value.is_finite() || value <= 0. {
+                return Err(Error::Detail(format!("{name} must be finite and positive")));
+            }
+        }
+        Duration::try_from_secs_f64(self.animation_seconds)
+            .map_err(|_| Error::Invalid("animation_seconds is too large"))
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum AnimationDirection {
+    Forward,
+    Reverse,
+    Still,
+}
+
+#[derive(Default)]
+struct AnimationWheelGuard {
+    directions: BTreeMap<i64, AnimationDirection>,
+}
+
+impl AnimationWheelGuard {
+    fn new(clip: &PreprocessedClip) -> Result<Self> {
+        let start = clip.keyframes.keys().next().copied().unwrap_or(0);
+        let mut guard = Self::default();
+        for (&time, packets) in &clip.keyframes {
+            for packet in packets.iter().filter(|p| p.id == AnimBody::ID) {
+                let body = packet.parse::<AnimBody>()?;
+                // Match the scheduler's rounding and last body command per frame.
+                // Frame zero starts the stream, and keyframes begin at frame one.
+                let frame = 1 + (f64::from(time - start) * 30. / 1000.).round_ties_even() as i64;
+                let direction = if body.speed == 0 || body.curvature_radius_mm == 0 {
+                    AnimationDirection::Still
+                } else if body.speed < 0 {
+                    AnimationDirection::Reverse
+                } else {
+                    AnimationDirection::Forward
+                };
+                guard.directions.insert(frame, direction);
+            }
+        }
+        Ok(guard)
+    }
+
+    fn stop_reason(&self, client: &Client, start_frame: i64) -> Option<&'static str> {
+        let s = client.robot_state.as_ref()?;
+        let (x, y, heading) = (s.pose_x as f64, s.pose_y as f64, s.pose_angle_rad as f64);
+        let origin = s.pose_origin_id;
+        let now = client.now();
+        let table = &client.table_memory;
+        if !table.can_turn(x, y, origin, now) {
+            return Some("known edge");
+        }
+
+        // Check the next command before polling can send it, as well as commands
+        // still buffered on the robot. Wheel telemetry covers motion still in progress.
+        let next = client.animation.frames_sent - start_frame;
+        let lead = client
+            .animation
+            .lead()
+            .unwrap_or(LEAD_FRAMES)
+            .max(LEAD_FRAMES);
+        let first = next.saturating_sub(lead);
+        let active = self.directions.range(..first).next_back().map(|(_, d)| d);
+        let moving = |direction| {
+            active == Some(&direction)
+                || self
+                    .directions
+                    .range(first..=next)
+                    .any(|(_, &d)| d == direction)
+        };
+        let wheel_speed = f64::from(s.lwheel_speed_mmps) + f64::from(s.rwheel_speed_mmps);
+        // Keep clearance for roughly the distance a 220 mm/s animation body command
+        // can cover during the normal frame lead, in addition to the edge margin.
+        const FORWARD_CLEARANCE_MM: f64 = 60.;
+        if (wheel_speed > 0. || moving(AnimationDirection::Forward))
+            && table.clear_ahead(x, y, heading, origin, now, FORWARD_CLEARANCE_MM, 10.)
+                < FORWARD_CLEARANCE_MM
+        {
+            return Some("known edge");
+        }
+        if (wheel_speed < 0. || moving(AnimationDirection::Reverse))
+            && table.backup_room(x, y, heading, origin, 15., 5., 10.) < 10.
+        {
+            return Some("unknown floor");
+        }
+        None
+    }
+}
+
+/// Give the scheduler room to start and end the stream on 30 Hz frame boundaries.
+const ANIMATION_FRAMING: Duration = Duration::from_millis(100);
+
 /// Cancellation recorded by the stdio reader thread, in stream order.
 ///
 /// Every request line gets a sequence number. A `stop` call cancels every movement whose
@@ -323,6 +440,7 @@ impl RobotController {
         Ok(result)
     }
     pub fn drive(&mut self, mut distance: f64, speed: Option<f64>) -> Result<Value> {
+        self.limits.validate()?;
         if !distance.is_finite() || speed.is_some_and(|s| !s.is_finite()) {
             return Err(Error::Invalid("drive values"));
         }
@@ -390,6 +508,7 @@ impl RobotController {
         self.run_wheels(Movement::Wheels(wheel, wheel), seconds, result)
     }
     pub fn turn(&mut self, angle: f64) -> Result<Value> {
+        self.limits.validate()?;
         if !angle.is_finite() {
             return Err(Error::Invalid("turn angle"));
         }
@@ -429,119 +548,184 @@ impl RobotController {
             result,
         )
     }
-    /// Play a clip of an animation group until its end, `animation_seconds` at most, or a stop request. The
-    /// wheels are left out unless `wheels` is set; they then run under the checks of a drive.
+    /// Play one clip of an animation group until completion, a stop, or its duration plus
+    /// a grace period. Wheel tracks are opt-in and checked throughout playback.
     pub fn play_animation(&mut self, name: &str, wheels: bool) -> Result<Value> {
+        let margin = self.limits.validate()?;
+        let cancel = self.cancelled.clone();
+        let cancel_state = self.cancel_state.clone();
+        let request = self.current_request;
+        let cancelled = || stop_requested(&cancel, &cancel_state, request);
+        let result = |clip: Option<&str>, duration_ms: Option<u64>, stopped_by: Option<&str>| {
+            json!({"animation":name,"clip":clip,"duration_ms":duration_ms,"wheels":wheels,
+                   "finished":stopped_by.is_none(),"stopped_by":stopped_by})
+        };
+        if cancelled() {
+            return Ok(result(None, None, Some("stop")));
+        }
+        if wheels {
+            self.check_can_drive(false)?;
+        }
+        let edge_guard = wheels && self.edge_guard;
         let root = self.resources.clone();
         let c = self.client()?;
         if c.animation_library.is_none() {
             c.load_anims(root)?;
         }
-        let known = c.animation_library.as_ref().is_some_and(|library| {
-            let group = library
-                .triggers
-                .get(name)
-                .map(String::as_str)
-                .unwrap_or(name);
-            library.groups.contains_key(group)
-        });
-        if !known {
+        let now = c.now();
+        let head = c.robot_state.as_ref().map(|s| f64::from(s.head_angle_rad));
+        let library = c
+            .animation_library
+            .as_mut()
+            .ok_or(Error::Invalid("animations not loaded"))?;
+        let group = library
+            .triggers
+            .get(name)
+            .map(String::as_str)
+            .unwrap_or(name);
+        if !library.groups.contains_key(group) {
             return Err(Error::Detail(format!(
                 "unknown animation group {name:?}; see list_animations"
             )));
         }
-        if wheels {
-            self.check_can_drive(false)?;
-            if self.edge_guard {
-                let c = self.client()?;
-                let s = c
-                    .robot_state
-                    .as_ref()
-                    .ok_or(Error::Invalid("missing robot state"))?;
-                if !c.table_memory.can_turn(
-                    s.pose_x as f64,
-                    s.pose_y as f64,
-                    s.pose_origin_id,
-                    c.now(),
-                ) {
-                    return Err(Error::Invalid("known edge too close to move the wheels"));
-                }
-            }
-        }
-        let cancel = self.cancelled.clone();
-        let cancel_state = self.cancel_state.clone();
-        let request = self.current_request;
-        let timeout = Duration::from_secs_f64(self.limits.animation_seconds);
-        let c = self.client()?;
-        if stop_requested(&cancel, &cancel_state, request) {
-            return Ok(
-                json!({"animation":name,"clip":null,"wheels":wheels,"finished":false,"stopped_by":"stop"}),
-            );
-        }
-        let allowed: BTreeSet<String> = crate::anim::TRACKS
-            .iter()
-            .filter(|track| wheels || !WHEEL_TRACKS.contains(track))
-            .map(|track| track.to_string())
-            .collect();
-        let clip = c
-            .play_anim_group_filtered(name, Some(&allowed))?
+        let mut rng = rand::thread_rng();
+        let clip = library
+            .choose(name, head, "Default", now, false, &mut rng)
             .ok_or_else(|| {
                 Error::Detail(format!(
                     "no animation of group {name:?} can be played now (cooldown or head angle)"
                 ))
             })?;
+        let raw = library
+            .clips
+            .get(&clip)
+            .ok_or(Error::Invalid("clip name"))?;
+        let duration_ms = raw
+            .keyframes
+            .iter()
+            .map(|frame| u64::from(frame.at()) + u64::from(frame.duration()))
+            .max()
+            .unwrap_or(0);
+        let last_joint_end = raw
+            .keyframes
+            .iter()
+            .filter(|frame| {
+                matches!(
+                    frame.track.as_str(),
+                    "HeadAngleKeyFrame" | "LiftHeightKeyFrame"
+                )
+            })
+            .map(|frame| {
+                frame
+                    .at()
+                    .saturating_add(frame.duration().min(u32::from(u16::MAX)))
+            })
+            .max();
+        let allowed: BTreeSet<String> = crate::anim::TRACKS
+            .iter()
+            .filter(|track| wheels || !WHEEL_TRACKS.contains(track))
+            .map(|track| track.to_string())
+            .collect();
+        let mut prepared = library.preprocess(&clip, Some(&allowed), &mut rng)?;
+        // Head and lift packets carry their duration. Leave enough frames for the
+        // last joint motion before the scheduler sends EndAnimation.
+        if let Some(end) = last_joint_end {
+            prepared.keyframes.entry(end).or_default();
+        }
+        // Prepared face and audio tracks can extend past the source keyframes.
+        let duration_ms = duration_ms.max(u64::from(
+            prepared.keyframes.keys().next_back().copied().unwrap_or(0),
+        ));
+        let timeout = margin
+            .checked_add(Duration::from_millis(duration_ms) + ANIMATION_FRAMING)
+            .ok_or(Error::Invalid("animation timeout is too large"))?;
+        if cancelled() {
+            return Ok(result(Some(&clip), Some(duration_ms), Some("stop")));
+        }
+        let guard = if edge_guard {
+            Some(AnimationWheelGuard::new(&prepared)?)
+        } else {
+            None
+        };
+        if wheels {
+            // Resource decoding did not service state updates. Refresh state before streaming.
+            c.process_pending()?;
+            self.check_can_drive(false)?;
+        }
+        let c = self.client()?;
+        let start_frame = c.animation.frames_sent;
+        if let Some(reason) = guard
+            .as_ref()
+            .and_then(|guard| guard.stop_reason(c, start_frame))
+        {
+            return Err(Error::Invalid(reason));
+        }
+        c.play_preprocessed(&prepared)?;
         // Forget the end of an earlier animation.
         c.animation.animation_completed = false;
         c.drain_events().for_each(drop);
         let start = Instant::now();
-        let mut finished = false;
-        let mut stopped_by = None;
-        let outcome = (|| {
-            while !finished && start.elapsed() < timeout {
+        let outcome = (|| -> Result<Option<&'static str>> {
+            loop {
+                if cancelled() {
+                    return Ok(Some("stop"));
+                }
+                if wheels {
+                    let s = c
+                        .robot_state
+                        .as_ref()
+                        .ok_or(Error::Invalid("missing robot state"))?;
+                    if c.state_age()
+                        .is_none_or(|age| age > Duration::from_millis(500))
+                    {
+                        return Ok(Some("stale state"));
+                    }
+                    if s.status & status::IS_PICKED_UP != 0 {
+                        return Ok(Some("picked up"));
+                    }
+                    if s.status & status::IS_FALLING != 0 {
+                        return Ok(Some("falling"));
+                    }
+                    if s.status & status::CLIFF_DETECTED != 0 {
+                        return Ok(Some("cliff"));
+                    }
+                    if let Some(reason) = guard
+                        .as_ref()
+                        .and_then(|guard| guard.stop_reason(c, start_frame))
+                    {
+                        return Ok(Some(reason));
+                    }
+                }
+                if start.elapsed() >= timeout {
+                    return Ok(Some("timeout"));
+                }
                 c.poll(Duration::from_millis(20))?;
-                finished = c
+                let completed = c
                     .drain_events()
                     .any(|e| matches!(e, crate::event::Event::AnimationCompleted));
-                let flags = c.robot_state.as_ref().map(|s| s.status).unwrap_or(0);
-                stopped_by = if stop_requested(&cancel, &cancel_state, request) {
-                    Some("stop")
-                } else if !wheels {
-                    None
-                } else if c
-                    .state_age()
-                    .is_none_or(|age| age > Duration::from_millis(500))
+                if completed
+                    && !c.animation.streaming_animation
+                    && c.animation.frames_sent > start_frame + 1
                 {
-                    Some("stale state")
-                } else if flags & status::IS_PICKED_UP != 0 {
-                    Some("picked up")
-                } else if flags & status::IS_FALLING != 0 {
-                    Some("falling")
-                } else if flags & status::CLIFF_DETECTED != 0 {
-                    Some("cliff")
-                } else {
-                    None
-                };
-                if stopped_by.is_some() {
-                    break;
+                    return Ok(None);
                 }
             }
-            Ok::<_, Error>(())
         })();
-        let cleanup = if !finished {
-            // If cancelling the animation fails, the motor stop is still attempted.
+        let needs_cancel = !matches!(outcome, Ok(None));
+        let cleanup = if needs_cancel {
             c.cancel_anim()
-                .and_then(|()| c.stop_all_motors_retry(Duration::from_millis(500)))
-                .or_else(|_| c.stop_all_motors_retry(Duration::from_millis(500)))
-        } else if wheels {
+        } else {
+            Ok(())
+        };
+        let stop = if wheels || needs_cancel {
             c.stop_all_motors_retry(Duration::from_millis(500))
         } else {
             Ok(())
         };
         let flush = c.connection_flush(Duration::from_millis(500));
-        outcome.and(cleanup).and(flush)?;
-        Ok(
-            json!({"animation":name,"clip":clip,"wheels":wheels,"finished":finished,"stopped_by":stopped_by}),
-        )
+        let stopped_by = outcome?;
+        cleanup.and(stop).and(flush)?;
+        Ok(result(Some(&clip), Some(duration_ms), stopped_by))
     }
     pub fn capture_image(&mut self) -> Result<Vec<u8>> {
         let cancel = self.cancelled.clone();
@@ -780,7 +964,7 @@ pub fn tools() -> Value {
         ),
         (
             "play_animation",
-            "Play an animation group and wait for its end, 20 s at most. With wheels=true its body motions play too (refused when picked up, at a cliff or near a known edge; stopped on a pick up or a cliff)",
+            "Play a clip and report its duration and outcome. With wheels=true, wheel tracks can run for the whole clip under continuous safety checks, with no preset distance limit.",
             json!({"name":{"type":"string"},"wheels":{"type":"boolean"}}),
             vec!["name"],
         ),
@@ -853,10 +1037,25 @@ pub fn handle(controller: &mut RobotController, request: Value) -> Option<Value>
 /// behind a flood is still read and recorded immediately, and stop itself is always admitted.
 const MAX_PENDING_REQUESTS: usize = 64;
 
+const MAX_REQUEST_BYTES: usize = 1 << 20;
+
+fn parse_error() -> Value {
+    json!({"jsonrpc":"2.0","id":null,"error":{"code":-32700,"message":"Parse error"}})
+}
+
+fn write_reply(out: &std::sync::Mutex<std::io::Stdout>, reply: &Value) -> Result<()> {
+    use std::io::Write;
+    let mut out = out.lock().unwrap_or_else(|e| e.into_inner());
+    serde_json::to_writer(&mut *out, reply)?;
+    writeln!(out)?;
+    out.flush()?;
+    Ok(())
+}
+
 pub fn serve_stdio(mut controller: RobotController) -> Result<()> {
-    use std::io::{Read, Write};
-    let (tx, rx) = std::sync::mpsc::channel::<(u64, String)>();
-    let cancelled = controller.cancelled.clone();
+    use std::io::Read;
+    use std::sync::atomic::Ordering;
+    let (tx, rx) = std::sync::mpsc::channel::<(u64, Vec<u8>)>();
     let cancel_state = controller.cancel_state.clone();
     let pending = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let reader_pending = pending.clone();
@@ -866,64 +1065,73 @@ pub fn serve_stdio(mut controller: RobotController) -> Result<()> {
         let stdin = std::io::stdin();
         let mut input = stdin.lock();
         let mut sequence = 0u64;
+        let mut line = Vec::new();
         // Request id -> sequence number, so a cancellation names exactly one request.
-        let mut requests: std::collections::BTreeMap<String, u64> = Default::default();
+        let mut requests = BTreeMap::<String, u64>::new();
         loop {
-            let mut line = String::new();
-            match Read::by_ref(&mut input).take(1 << 20).read_line(&mut line) {
+            line.clear();
+            match input
+                .by_ref()
+                .take((MAX_REQUEST_BYTES + 1) as u64)
+                .read_until(b'\n', &mut line)
+            {
                 Ok(0) | Err(_) => break,
-                Ok(_) => {
-                    sequence += 1;
-                    let mut admit = true;
-                    if let Ok(request) = serde_json::from_str::<Value>(&line) {
-                        let is_stop = request["method"] == "tools/call"
-                            && request["params"]["name"] == "stop";
-                        if request["method"] == "tools/call" {
-                            if is_stop {
-                                cancel_state.request_stop_before(sequence);
-                                cancelled.store(true, std::sync::atomic::Ordering::SeqCst);
-                            }
-                        } else if request["method"] == "notifications/cancelled" {
-                            if let Some(seq) = request["params"]
-                                .get("requestId")
-                                .and_then(|id| requests.get(&id.to_string()))
-                            {
-                                cancel_state.cancel_request(*seq);
-                            }
-                        }
-                        if request.get("id").is_none() {
-                            // Notifications need no reply and are handled above.
-                            admit = false;
-                        } else if !is_stop
-                            && reader_pending.load(std::sync::atomic::Ordering::SeqCst)
-                                >= MAX_PENDING_REQUESTS
-                        {
-                            admit = false;
-                            let reply = json!({"jsonrpc":"2.0","id":request["id"],"error":{"code":-32000,"message":"too many pending requests"}});
-                            if let Ok(mut out) = reader_stdout.lock() {
-                                let _ = serde_json::to_writer(&mut *out, &reply);
-                                let _ = writeln!(out);
-                                let _ = out.flush();
-                            }
-                        } else if request["method"] == "tools/call" {
-                            if let Some(id) = request.get("id") {
-                                requests.insert(id.to_string(), sequence);
-                                if requests.len() > 4096 {
-                                    requests.retain(|_, seq| *seq + 1024 >= sequence);
-                                }
-                            }
-                        }
-                    }
-                    if !line.ends_with('\n') {
+                Ok(_) => {}
+            }
+            let terminated = line.last() == Some(&b'\n');
+            if line.len() - usize::from(terminated) > MAX_REQUEST_BYTES {
+                let reply = json!({"jsonrpc":"2.0","id":null,"error":{"code":-32000,"message":"request exceeds 1 MiB"}});
+                if write_reply(&reader_stdout, &reply).is_err() {
+                    break;
+                }
+                // Discard the rest of this line without holding it in memory.
+                if !terminated && input.skip_until(b'\n').is_err() {
+                    break;
+                }
+                continue;
+            }
+
+            sequence += 1;
+            let request: Value = match serde_json::from_slice(&line) {
+                Ok(request) => request,
+                Err(_) => {
+                    if write_reply(&reader_stdout, &parse_error()).is_err() {
                         break;
                     }
-                    if admit {
-                        reader_pending.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-                        if tx.send((sequence, line)).is_err() {
-                            break;
-                        }
-                    }
+                    continue;
                 }
+            };
+            let is_tool = request["method"] == "tools/call";
+            let is_stop = is_tool && request["params"]["name"] == "stop";
+            if is_stop {
+                cancel_state.request_stop_before(sequence);
+            } else if request["method"] == "notifications/cancelled" {
+                if let Some(seq) = request["params"]
+                    .get("requestId")
+                    .and_then(|id| requests.get(&id.to_string()))
+                {
+                    cancel_state.cancel_request(*seq);
+                }
+            }
+            let Some(id) = request.get("id") else {
+                continue;
+            };
+            if !is_stop && reader_pending.load(Ordering::SeqCst) >= MAX_PENDING_REQUESTS {
+                let reply = json!({"jsonrpc":"2.0","id":id,"error":{"code":-32000,"message":"too many pending requests"}});
+                if write_reply(&reader_stdout, &reply).is_err() {
+                    break;
+                }
+                continue;
+            }
+            if is_tool {
+                requests.insert(id.to_string(), sequence);
+                if requests.len() > 4096 {
+                    requests.retain(|_, seq| *seq + 1024 >= sequence);
+                }
+            }
+            reader_pending.fetch_add(1, Ordering::SeqCst);
+            if tx.send((sequence, std::mem::take(&mut line))).is_err() {
+                break;
             }
         }
     });
@@ -937,20 +1145,15 @@ pub fn serve_stdio(mut controller: RobotController) -> Result<()> {
         match rx.recv_timeout(Duration::from_millis(10)) {
             Ok((sequence, line)) => {
                 controller.current_request = sequence;
-                let reply = match serde_json::from_str::<Value>(&line) {
+                let reply = match serde_json::from_slice(&line) {
                     Ok(request) => handle(&mut controller, request),
-                    Err(_) => Some(
-                        json!({"jsonrpc":"2.0","id":null,"error":{"code":-32700,"message":"Parse error"}}),
-                    ),
+                    Err(_) => Some(parse_error()),
                 };
                 controller.cancel_state.forget(sequence);
                 controller.current_request = u64::MAX;
-                pending.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+                pending.fetch_sub(1, Ordering::SeqCst);
                 if let Some(reply) = reply {
-                    let mut out = stdout.lock().unwrap_or_else(|e| e.into_inner());
-                    serde_json::to_writer(&mut *out, &reply)?;
-                    writeln!(out)?;
-                    out.flush()?;
+                    write_reply(&stdout, &reply)?;
                 }
             }
             Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
