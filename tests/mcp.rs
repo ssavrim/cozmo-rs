@@ -264,9 +264,12 @@ struct Server {
 
 impl Server {
     fn start(robot: &Robot) -> Self {
+        Self::start_at(robot.address.to_string())
+    }
+    fn start_at(address: String) -> Self {
         let mut child = Command::new(env!("CARGO_BIN_EXE_cozmo"))
             .args(["mcp", "--allow-drive", "--no-edge-guard", "--address"])
-            .arg(robot.address.to_string())
+            .arg(address)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .spawn()
@@ -288,10 +291,13 @@ impl Server {
         let id = self.id;
         self.write(json!({"jsonrpc":"2.0","id":id,"method":"tools/call","params":{"name":tool,"arguments":arguments}}));
     }
-    fn receive(&mut self) -> Value {
+    fn receive_raw(&mut self) -> Value {
         let mut line = String::new();
         self.output.read_line(&mut line).unwrap();
-        let reply: Value = serde_json::from_str(&line).unwrap();
+        serde_json::from_str(&line).unwrap()
+    }
+    fn receive(&mut self) -> Value {
+        let reply = self.receive_raw();
         serde_json::from_str(reply["result"]["content"][0]["text"].as_str().unwrap()).unwrap()
     }
 }
@@ -321,6 +327,65 @@ fn stop_is_served_while_a_drive_runs() {
         json!({"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":2}}),
     );
     thread::sleep(Duration::from_millis(200));
+    server.send("drive", json!({"distance_mm":4,"speed_mmps":40}));
+    assert!(server.receive()["stopped_by"].is_null());
+}
+
+#[test]
+fn pipelined_stop_cancels_the_drive_before_it() {
+    let robot = Robot::start();
+    let mut server = Server::start(&robot);
+    server.send("connect", json!({}));
+    server.receive();
+    // No pause between the drive and the stop: both are in the stream before either runs.
+    let start = Instant::now();
+    server.send("drive", json!({"distance_mm":200,"speed_mmps":40}));
+    server.send("stop", json!({}));
+    assert_eq!(server.receive()["stopped_by"], "stop");
+    assert_eq!(server.receive()["stopped"], true);
+    assert!(start.elapsed() < Duration::from_millis(1500));
+    // The stop does not cancel a drive requested after it.
+    server.send("drive", json!({"distance_mm":4,"speed_mmps":40}));
+    assert!(server.receive()["stopped_by"].is_null());
+}
+
+#[test]
+fn stop_is_not_delayed_by_a_full_queue() {
+    let robot = Robot::start();
+    let mut server = Server::start(&robot);
+    server.send("connect", json!({}));
+    server.receive();
+    let start = Instant::now();
+    for _ in 0..40 {
+        server.send("drive", json!({"distance_mm":200,"speed_mmps":40}));
+    }
+    server.send("stop", json!({}));
+    for _ in 0..40 {
+        assert_eq!(server.receive()["stopped_by"], "stop");
+    }
+    assert_eq!(server.receive()["stopped"], true);
+    assert!(start.elapsed() < Duration::from_secs(3));
+    server.send("drive", json!({"distance_mm":4,"speed_mmps":40}));
+    assert!(server.receive()["stopped_by"].is_null());
+}
+
+#[test]
+fn cancellation_notification_cancels_the_named_drive() {
+    let robot = Robot::start();
+    let mut server = Server::start(&robot);
+    server.send("connect", json!({}));
+    server.receive();
+    let start = Instant::now();
+    server.send("drive", json!({"distance_mm":200,"speed_mmps":40}));
+    // The drive is request 2; a cancellation for another request must not stop it, this one must.
+    server.write(
+        json!({"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":99}}),
+    );
+    server.write(
+        json!({"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":2}}),
+    );
+    assert_eq!(server.receive()["stopped_by"], "stop");
+    assert!(start.elapsed() < Duration::from_millis(1500));
     server.send("drive", json!({"distance_mm":4,"speed_mmps":40}));
     assert!(server.receive()["stopped_by"].is_null());
 }
@@ -455,4 +520,58 @@ fn list_animations_gives_the_triggers_that_name_a_group() {
     let names = c.call("list_animations", &json!({})).unwrap();
     assert_eq!(names, json!(["Cheer", "Walk"]));
     assert_eq!(c.play_animation("Walk", false).unwrap()["clip"], "go_01");
+}
+
+#[test]
+fn stop_cancels_a_pending_connect() {
+    // A silent peer: the connection attempt would otherwise block for five seconds.
+    let silent = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+    let address = silent.local_addr().unwrap().to_string();
+    let mut server = Server::start_at(address);
+    let start = Instant::now();
+    server.send("connect", json!({}));
+    server.send("stop", json!({}));
+    let connect = server.receive_raw();
+    let text = connect["result"]["content"][0]["text"].as_str().unwrap();
+    assert!(text.contains("cancelled"), "{text}");
+    // The stop is then answered too; with no client it cannot claim to have stopped.
+    let stop = server.receive_raw();
+    assert_eq!(stop["result"]["isError"], true);
+    assert!(start.elapsed() < Duration::from_secs(2));
+}
+
+#[test]
+fn flood_is_rejected_but_stop_is_always_admitted() {
+    let robot = Robot::start();
+    let mut server = Server::start(&robot);
+    server.send("connect", json!({}));
+    server.receive();
+    let start = Instant::now();
+    for _ in 0..500 {
+        server.send("drive", json!({"distance_mm":200,"speed_mmps":40}));
+    }
+    server.send("stop", json!({}));
+    let (mut rejected, mut stopped, mut drives) = (0, 0, 0);
+    for _ in 0..501 {
+        let reply = server.receive_raw();
+        if reply["error"]["message"] == "too many pending requests" {
+            rejected += 1;
+        } else {
+            let value: Value =
+                serde_json::from_str(reply["result"]["content"][0]["text"].as_str().unwrap())
+                    .unwrap();
+            if value["stopped"] == true {
+                stopped += 1;
+            } else {
+                assert_eq!(value["stopped_by"], "stop");
+                drives += 1;
+            }
+        }
+    }
+    assert!(rejected >= 1, "excess requests are rejected, not queued");
+    assert_eq!(stopped, 1);
+    assert!(drives >= 1);
+    assert!(start.elapsed() < Duration::from_secs(5));
+    server.send("drive", json!({"distance_mm":4,"speed_mmps":40}));
+    assert!(server.receive()["stopped_by"].is_null());
 }

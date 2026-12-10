@@ -11,6 +11,7 @@ pub enum Error {
     LengthOverflow,
     WindowFull,
     Timeout,
+    Cancelled,
     Disconnected,
 }
 
@@ -24,6 +25,7 @@ impl fmt::Display for Error {
             Self::LengthOverflow => f.write_str("payload exceeds its wire length limit"),
             Self::WindowFull => f.write_str("reliable send window is full"),
             Self::Timeout => f.write_str("operation timed out"),
+            Self::Cancelled => f.write_str("operation cancelled"),
             Self::Disconnected => f.write_str("connection is closed"),
         }
     }

@@ -5,7 +5,7 @@ use crate::{
 use serde_json::{Value, json};
 use std::{
     collections::BTreeSet,
-    io::{BufRead, Write},
+    io::BufRead,
     path::PathBuf,
     time::{Duration, Instant},
 };
@@ -48,6 +48,61 @@ impl Default for Limits {
         }
     }
 }
+/// Cancellation recorded by the stdio reader thread, in stream order.
+///
+/// Every request line gets a sequence number. A `stop` call cancels every movement whose
+/// request came before it in the stream, and a `notifications/cancelled` cancels the one
+/// request it names. Movements requested after the stop are unaffected, however long they
+/// sat in the queue, and a stop can never be delayed behind queued requests: the reader
+/// records it as soon as the line is read.
+#[derive(Default)]
+struct CancelState {
+    stop_before: std::sync::atomic::AtomicU64,
+    cancelled_requests: std::sync::Mutex<BTreeSet<u64>>,
+}
+impl CancelState {
+    fn request_stop_before(&self, sequence: u64) {
+        self.stop_before
+            .fetch_max(sequence, std::sync::atomic::Ordering::SeqCst);
+    }
+    fn cancel_request(&self, sequence: u64) {
+        let mut cancelled = self
+            .cancelled_requests
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        cancelled.insert(sequence);
+        // A cancellation for a request that already finished is never forgotten by the
+        // handler: keep the set bounded anyway.
+        if cancelled.len() > 4096 {
+            cancelled.retain(|seq| *seq + 1024 >= sequence);
+        }
+    }
+    fn is_cancelled(&self, sequence: u64) -> bool {
+        sequence < self.stop_before.load(std::sync::atomic::Ordering::SeqCst)
+            || self
+                .cancelled_requests
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .contains(&sequence)
+    }
+    fn forget(&self, sequence: u64) {
+        self.cancelled_requests
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&sequence);
+    }
+}
+/// Whether the request `sequence` must stop now. The plain flag is the direct, in-process
+/// stop: it is cleared when observed, so it cancels one movement, not the next.
+fn stop_requested(
+    flag: &std::sync::atomic::AtomicBool,
+    state: &CancelState,
+    sequence: u64,
+) -> bool {
+    flag.swap(false, std::sync::atomic::Ordering::SeqCst)
+        || state.is_cancelled(sequence)
+        || crate::run::shutdown_requested()
+}
 pub struct RobotController {
     pub client: Option<Client>,
     pub address: String,
@@ -56,6 +111,10 @@ pub struct RobotController {
     pub limits: Limits,
     pub resources: PathBuf,
     pub cancelled: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    cancel_state: std::sync::Arc<CancelState>,
+    /// Sequence number of the stdio request being handled; `u64::MAX` for direct calls, which
+    /// no stream stop can predate.
+    current_request: u64,
 }
 fn color(name: &str) -> Result<Color> {
     match name.to_ascii_lowercase().as_str() {
@@ -83,6 +142,8 @@ impl RobotController {
             limits: Limits::default(),
             resources: crate::resources::resource_root(),
             cancelled: Default::default(),
+            cancel_state: Default::default(),
+            current_request: u64::MAX,
         }
     }
     fn client(&mut self) -> Result<&mut Client> {
@@ -90,9 +151,13 @@ impl RobotController {
     }
     pub fn connect(&mut self) -> Result<Value> {
         if self.client.is_none() {
-            self.client = Some(Client::connect(
+            let flag = self.cancelled.clone();
+            let state = self.cancel_state.clone();
+            let request = self.current_request;
+            self.client = Some(Client::connect_cancellable(
                 self.address.as_str(),
                 Duration::from_secs(5),
+                &mut || stop_requested(&flag, &state, request),
             )?);
         }
         self.status()
@@ -163,7 +228,9 @@ impl RobotController {
         let seconds = seconds.min(self.limits.max_seconds);
         let edge_guard = self.edge_guard;
         let cancel = self.cancelled.clone();
-        if cancel.swap(false, std::sync::atomic::Ordering::SeqCst) {
+        let cancel_state = self.cancel_state.clone();
+        let request = self.current_request;
+        if stop_requested(&cancel, &cancel_state, request) {
             result["stopped_by"] = json!("stop");
             result["seconds"] = json!(0);
             return Ok(result);
@@ -200,9 +267,7 @@ impl RobotController {
                     reached = turned * angle.signum()
                         >= angle.abs() - TURN_COAST_RAD.min(angle.abs() / 2.);
                 }
-                stopped_by = if cancel.swap(false, std::sync::atomic::Ordering::SeqCst)
-                    || crate::run::shutdown_requested()
-                {
+                stopped_by = if stop_requested(&cancel, &cancel_state, request) {
                     Some("stop")
                 } else if client
                     .state_age()
@@ -237,7 +302,7 @@ impl RobotController {
             }
             Ok(())
         })();
-        let stop = client.stop_all_motors();
+        let stop = client.stop_all_motors_retry(Duration::from_millis(500));
         let flush = client.connection_flush(Duration::from_millis(500));
         outcome.and(stop).and(flush)?;
         result["seconds"] = json!(seconds);
@@ -404,9 +469,11 @@ impl RobotController {
             }
         }
         let cancel = self.cancelled.clone();
+        let cancel_state = self.cancel_state.clone();
+        let request = self.current_request;
         let timeout = Duration::from_secs_f64(self.limits.animation_seconds);
         let c = self.client()?;
-        if cancel.swap(false, std::sync::atomic::Ordering::SeqCst) {
+        if stop_requested(&cancel, &cancel_state, request) {
             return Ok(
                 json!({"animation":name,"clip":null,"wheels":wheels,"finished":false,"stopped_by":"stop"}),
             );
@@ -436,9 +503,7 @@ impl RobotController {
                     .drain_events()
                     .any(|e| matches!(e, crate::event::Event::AnimationCompleted));
                 let flags = c.robot_state.as_ref().map(|s| s.status).unwrap_or(0);
-                stopped_by = if cancel.swap(false, std::sync::atomic::Ordering::SeqCst)
-                    || crate::run::shutdown_requested()
-                {
+                stopped_by = if stop_requested(&cancel, &cancel_state, request) {
                     Some("stop")
                 } else if !wheels {
                     None
@@ -463,9 +528,12 @@ impl RobotController {
             Ok::<_, Error>(())
         })();
         let cleanup = if !finished {
+            // If cancelling the animation fails, the motor stop is still attempted.
             c.cancel_anim()
+                .and_then(|()| c.stop_all_motors_retry(Duration::from_millis(500)))
+                .or_else(|_| c.stop_all_motors_retry(Duration::from_millis(500)))
         } else if wheels {
-            c.stop_all_motors()
+            c.stop_all_motors_retry(Duration::from_millis(500))
         } else {
             Ok(())
         };
@@ -476,6 +544,9 @@ impl RobotController {
         )
     }
     pub fn capture_image(&mut self) -> Result<Vec<u8>> {
+        let cancel = self.cancelled.clone();
+        let cancel_state = self.cancel_state.clone();
+        let request = self.current_request;
         let client = self.client()?;
         if client.camera_streaming_since(false).is_none() {
             client.enable_camera(true, false)?;
@@ -486,12 +557,18 @@ impl RobotController {
             .map(|since| since + crate::camera::SETTLE_TIME)
             .ok_or(Error::Invalid("camera"))?;
         while Instant::now() < settled {
+            if stop_requested(&cancel, &cancel_state, request) {
+                return Err(Error::Cancelled);
+            }
             client.poll(Duration::from_millis(20))?;
         }
         client.process_pending()?;
         let previous = client.latest_image.as_ref().map(|i| i.image_id);
         let start = Instant::now();
         while start.elapsed() < Duration::from_secs(5) {
+            if stop_requested(&cancel, &cancel_state, request) {
+                return Err(Error::Cancelled);
+            }
             client.poll(Duration::from_millis(20))?;
             if let Some(frame) = client
                 .latest_image
@@ -515,8 +592,11 @@ impl RobotController {
                 self.cancelled
                     .store(false, std::sync::atomic::Ordering::SeqCst);
                 let c = self.client()?;
-                c.cancel_anim()?;
-                c.connection_flush(Duration::from_millis(500))?;
+                let cancelled_anim = c.cancel_anim();
+                // "stopped" is only reported once the motor stop is queued.
+                let stopped = c.stop_all_motors_retry(Duration::from_millis(500));
+                let flush = c.connection_flush(Duration::from_millis(500));
+                cancelled_anim.and(stopped).and(flush)?;
                 Ok(json!({"stopped":true}))
             }
             "move_head" => {
@@ -589,10 +669,16 @@ impl RobotController {
                 Ok(json!(detector.detect(&image).iter().map(|m|json!({"marker_type":m.marker_type,"cube":crate::markers::cube_marker(m.marker_type).map(|c|c.0),"center_px":m.center(),"image_size":[image.width(),image.height()]})).collect::<Vec<_>>()))
             }
             "connect_cube" => {
+                let cancel = self.cancelled.clone();
+                let cancel_state = self.cancel_state.clone();
+                let request = self.current_request;
                 let c = self.client()?;
                 let deadline = Instant::now() + Duration::from_secs(15);
                 let mut factory = None;
                 while Instant::now() < deadline {
+                    if stop_requested(&cancel, &cancel_state, request) {
+                        return Err(Error::Cancelled);
+                    }
                     factory = c
                         .available_objects
                         .values()
@@ -607,6 +693,9 @@ impl RobotController {
                 c.set_object_connection(id, true)?;
                 let deadline = Instant::now() + Duration::from_secs(10);
                 while Instant::now() < deadline {
+                    if stop_requested(&cancel, &cancel_state, request) {
+                        return Err(Error::Cancelled);
+                    }
                     c.poll(Duration::from_millis(20))?;
                     if let Some(o) = c.connected_objects.values().find(|o| o.factory_id == id) {
                         return Ok(
@@ -759,34 +848,85 @@ pub fn handle(controller: &mut RobotController, request: Value) -> Option<Value>
     })
 }
 
+/// Requests admitted but not yet answered. Excess requests are rejected at once by the
+/// reader, so pending payloads stay bounded without ever blocking the reader: a stop line
+/// behind a flood is still read and recorded immediately, and stop itself is always admitted.
+const MAX_PENDING_REQUESTS: usize = 64;
+
 pub fn serve_stdio(mut controller: RobotController) -> Result<()> {
-    use std::io::Read;
-    let (tx, rx) = std::sync::mpsc::sync_channel(32);
+    use std::io::{Read, Write};
+    let (tx, rx) = std::sync::mpsc::channel::<(u64, String)>();
     let cancelled = controller.cancelled.clone();
+    let cancel_state = controller.cancel_state.clone();
+    let pending = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let reader_pending = pending.clone();
+    let stdout = std::sync::Arc::new(std::sync::Mutex::new(std::io::stdout()));
+    let reader_stdout = stdout.clone();
     std::thread::spawn(move || {
         let stdin = std::io::stdin();
         let mut input = stdin.lock();
+        let mut sequence = 0u64;
+        // Request id -> sequence number, so a cancellation names exactly one request.
+        let mut requests: std::collections::BTreeMap<String, u64> = Default::default();
         loop {
             let mut line = String::new();
             match Read::by_ref(&mut input).take(1 << 20).read_line(&mut line) {
                 Ok(0) | Err(_) => break,
                 Ok(_) => {
+                    sequence += 1;
+                    let mut admit = true;
                     if let Ok(request) = serde_json::from_str::<Value>(&line) {
-                        if request["method"] == "notifications/cancelled"
-                            || (request["method"] == "tools/call"
-                                && request["params"]["name"] == "stop")
+                        let is_stop = request["method"] == "tools/call"
+                            && request["params"]["name"] == "stop";
+                        if request["method"] == "tools/call" {
+                            if is_stop {
+                                cancel_state.request_stop_before(sequence);
+                                cancelled.store(true, std::sync::atomic::Ordering::SeqCst);
+                            }
+                        } else if request["method"] == "notifications/cancelled" {
+                            if let Some(seq) = request["params"]
+                                .get("requestId")
+                                .and_then(|id| requests.get(&id.to_string()))
+                            {
+                                cancel_state.cancel_request(*seq);
+                            }
+                        }
+                        if request.get("id").is_none() {
+                            // Notifications need no reply and are handled above.
+                            admit = false;
+                        } else if !is_stop
+                            && reader_pending.load(std::sync::atomic::Ordering::SeqCst)
+                                >= MAX_PENDING_REQUESTS
                         {
-                            cancelled.store(true, std::sync::atomic::Ordering::SeqCst);
+                            admit = false;
+                            let reply = json!({"jsonrpc":"2.0","id":request["id"],"error":{"code":-32000,"message":"too many pending requests"}});
+                            if let Ok(mut out) = reader_stdout.lock() {
+                                let _ = serde_json::to_writer(&mut *out, &reply);
+                                let _ = writeln!(out);
+                                let _ = out.flush();
+                            }
+                        } else if request["method"] == "tools/call" {
+                            if let Some(id) = request.get("id") {
+                                requests.insert(id.to_string(), sequence);
+                                if requests.len() > 4096 {
+                                    requests.retain(|_, seq| *seq + 1024 >= sequence);
+                                }
+                            }
                         }
                     }
-                    if !line.ends_with('\n') || tx.send(line).is_err() {
+                    if !line.ends_with('\n') {
                         break;
+                    }
+                    if admit {
+                        reader_pending.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                        if tx.send((sequence, line)).is_err() {
+                            break;
+                        }
                     }
                 }
             }
         }
     });
-    let mut stdout = std::io::stdout().lock();
     while !crate::run::shutdown_requested() {
         if let Some(client) = controller.client.as_mut() {
             if let Err(e) = client.process_pending() {
@@ -795,26 +935,22 @@ pub fn serve_stdio(mut controller: RobotController) -> Result<()> {
             }
         }
         match rx.recv_timeout(Duration::from_millis(10)) {
-            Ok(line) => {
+            Ok((sequence, line)) => {
+                controller.current_request = sequence;
                 let reply = match serde_json::from_str::<Value>(&line) {
-                    Ok(request) => {
-                        // Requests are handled in order: the one that this notification cancels is over, so
-                        // it must not cancel the next movement.
-                        if request["method"] == "notifications/cancelled" {
-                            controller
-                                .cancelled
-                                .store(false, std::sync::atomic::Ordering::SeqCst);
-                        }
-                        handle(&mut controller, request)
-                    }
+                    Ok(request) => handle(&mut controller, request),
                     Err(_) => Some(
                         json!({"jsonrpc":"2.0","id":null,"error":{"code":-32700,"message":"Parse error"}}),
                     ),
                 };
+                controller.cancel_state.forget(sequence);
+                controller.current_request = u64::MAX;
+                pending.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
                 if let Some(reply) = reply {
-                    serde_json::to_writer(&mut stdout, &reply)?;
-                    writeln!(stdout)?;
-                    stdout.flush()?;
+                    let mut out = stdout.lock().unwrap_or_else(|e| e.into_inner());
+                    serde_json::to_writer(&mut *out, &reply)?;
+                    writeln!(out)?;
+                    out.flush()?;
                 }
             }
             Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
@@ -823,4 +959,34 @@ pub fn serve_stdio(mut controller: RobotController) -> Result<()> {
     }
     let _ = controller.disconnect();
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stop_cancels_earlier_requests_only() {
+        let state = CancelState::default();
+        state.request_stop_before(10);
+        assert!(state.is_cancelled(9));
+        assert!(!state.is_cancelled(10));
+        assert!(!state.is_cancelled(11));
+        // A later stop extends the range; an earlier one never shrinks it.
+        state.request_stop_before(5);
+        assert!(!state.is_cancelled(10));
+        state.request_stop_before(20);
+        assert!(state.is_cancelled(19));
+    }
+
+    #[test]
+    fn cancellation_names_one_request() {
+        let state = CancelState::default();
+        state.cancel_request(3);
+        assert!(state.is_cancelled(3));
+        assert!(!state.is_cancelled(2));
+        assert!(!state.is_cancelled(4));
+        state.forget(3);
+        assert!(!state.is_cancelled(3));
+    }
 }

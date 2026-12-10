@@ -41,8 +41,18 @@ impl Client {
     /// Connect, enable, set the origin/time, and wait for a first robot state.
     /// One timeout covers both the UDP handshake and robot initialization.
     pub fn connect(address: impl ToSocketAddrs, timeout: Duration) -> Result<Self> {
+        Self::connect_cancellable(address, timeout, &mut || false)
+    }
+
+    /// Connect, giving up with [`Error::Cancelled`] as soon as `cancelled` returns true,
+    /// including during the handshake and the wait for the first robot state.
+    pub fn connect_cancellable(
+        address: impl ToSocketAddrs,
+        timeout: Duration,
+        cancelled: &mut dyn FnMut() -> bool,
+    ) -> Result<Self> {
         let start = Instant::now();
-        let connection = Connection::connect(address, timeout)?;
+        let connection = Connection::connect_cancellable(address, timeout, cancelled)?;
         let mut client = Self {
             connection,
             hardware_info: None,
@@ -69,6 +79,9 @@ impl Client {
             cube_gamma: Default::default(),
         };
         while !client.is_ready() {
+            if cancelled() {
+                return Err(Error::Cancelled);
+            }
             let remaining = timeout.checked_sub(start.elapsed()).ok_or(Error::Timeout)?;
             if remaining.is_zero() {
                 return Err(Error::Timeout);
@@ -372,7 +385,7 @@ impl Client {
             }
             Ok(())
         })();
-        let stopped = self.stop_all_motors();
+        let stopped = self.stop_all_motors_retry(Duration::from_millis(500));
         let flushed = self.connection.flush(Duration::from_millis(500));
         drive_result.and(stopped).and(flushed)
     }
@@ -395,6 +408,24 @@ impl Client {
     }
     pub fn stop_all_motors(&mut self) -> Result<()> {
         self.send(&StopAllMotors::default())
+    }
+    /// Stop all motors, flushing and retrying while the reliable send window is full,
+    /// until the stop is queued or `timeout` expires. An emergency stop must not be
+    /// dropped because earlier commands have not been acknowledged yet.
+    pub fn stop_all_motors_retry(&mut self, timeout: Duration) -> Result<()> {
+        let deadline = Instant::now()
+            .checked_add(timeout)
+            .ok_or(Error::Invalid("timeout"))?;
+        loop {
+            match self.stop_all_motors() {
+                Ok(()) => return Ok(()),
+                Err(Error::WindowFull) if Instant::now() < deadline => {
+                    let remaining = deadline.saturating_duration_since(Instant::now());
+                    let _ = self.connection_flush(remaining.min(Duration::from_millis(50)));
+                }
+                Err(e) => return Err(e),
+            }
+        }
     }
     pub fn set_volume(&mut self, level: u16) -> Result<()> {
         self.send(&SetRobotVolume { level })
@@ -450,7 +481,7 @@ impl Client {
             return Ok(());
         }
         self.animation.enabled = false;
-        let stopped = self.stop_all_motors();
+        let stopped = self.stop_all_motors_retry(Duration::from_millis(500));
         let disconnected = self.connection.disconnect(Duration::from_millis(500));
         stopped.and(disconnected)
     }
@@ -578,7 +609,7 @@ impl Client {
             Err(Error::Timeout)
         })();
         if result.is_err() {
-            let _ = self.stop_all_motors();
+            let _ = self.stop_all_motors_retry(Duration::from_millis(500));
         }
         result
     }

@@ -7,7 +7,7 @@ use cozmo::{
 use std::{
     net::SocketAddr,
     sync::{
-        Arc,
+        Arc, Mutex,
         atomic::{AtomicBool, AtomicU32, Ordering},
     },
     thread,
@@ -25,6 +25,7 @@ pub struct Robot {
     stop: Arc<AtomicBool>,
     /// States sent every 20 ms: more than one for a robot that also sends images and events.
     pub burst: Arc<AtomicU32>,
+    received: Arc<Mutex<Vec<u8>>>,
     server: Option<thread::JoinHandle<Vec<u8>>>,
 }
 
@@ -38,6 +39,8 @@ impl Robot {
         let burst = Arc::new(AtomicU32::new(1));
         let (flags, ends, done) = (status.clone(), animations_end.clone(), stop.clone());
         let states = burst.clone();
+        let received = Arc::new(Mutex::new(Vec::new()));
+        let received_thread = received.clone();
         let server = thread::spawn(move || {
             let (mut announced, mut animating) = (false, false);
             let (mut turning, mut heading) = (0f32, 0f32);
@@ -51,6 +54,7 @@ impl Robot {
                     }
                     if let Some(id) = packet.id {
                         commands.push(id);
+                        received_thread.lock().unwrap().push(id);
                     }
                     if packet.id == TurnInPlaceAtAngularSpeed::ID {
                         turning = packet
@@ -134,6 +138,7 @@ impl Robot {
             animations_end,
             stop,
             burst,
+            received,
             server: Some(server),
         }
     }
@@ -145,6 +150,13 @@ impl Robot {
             thread::sleep(delay);
             status.store(flags, Ordering::SeqCst);
         })
+    }
+
+    /// The identifiers of the commands received so far, without stopping the robot:
+    /// distinguishes a command sent during the test from disconnect cleanup.
+    pub fn commands_snapshot(&self) -> Vec<u8> {
+        thread::sleep(Duration::from_millis(100));
+        self.received.lock().unwrap().clone()
     }
 
     /// The identifiers of the commands received.

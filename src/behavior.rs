@@ -26,6 +26,36 @@ pub const REACTION_TRIGGER_ORDER: [&str; 21] = [
     "Sparked",
     "UnexpectedMovement",
 ];
+/// Reactions that protect the robot or report that it is no longer safely on its treads. They are
+/// arbitrated before every other reaction, in this order.
+pub const SAFETY_REACTION_ORDER: [&str; 10] = [
+    "CliffDetected",
+    "RobotFalling",
+    "RobotPickedUp",
+    "RobotOnBack",
+    "RobotOnFace",
+    "RobotOnSide",
+    "RobotShaken",
+    "UnexpectedMovement",
+    "Sparked",
+    "RobotPlacedOnSlope",
+];
+/// Seconds a notified reaction stays pending while it cannot run yet. A reaction describes the
+/// moment it was notified: playing it long afterwards would act on a situation that has passed.
+pub const REACTION_NOTIFICATION_TTL_SECS: f64 = 5.;
+fn reaction_priority(name: &str) -> (usize, usize) {
+    if let Some(position) = SAFETY_REACTION_ORDER.iter().position(|s| *s == name) {
+        (0, position)
+    } else {
+        (
+            1,
+            REACTION_TRIGGER_ORDER
+                .iter()
+                .position(|s| *s == name)
+                .unwrap_or(REACTION_TRIGGER_ORDER.len()),
+        )
+    }
+}
 #[derive(Debug, Clone)]
 pub struct BehaviorConfig {
     pub id: String,
@@ -141,24 +171,19 @@ impl ReactionTrigger {
 pub struct ReactionTriggerManager {
     pub entries: Vec<ReactionTrigger>,
     locks: BTreeMap<String, usize>,
-    notified: Vec<bool>,
+    notified: Vec<Option<f64>>,
     armed: BTreeMap<usize, f64>,
     last_fist: Option<f64>,
     last_frustration: BTreeMap<usize, f64>,
 }
 impl ReactionTriggerManager {
     pub fn new(mut entries: Vec<ReactionTrigger>) -> Self {
-        entries.sort_by_key(|e| {
-            REACTION_TRIGGER_ORDER
-                .iter()
-                .position(|s| *s == e.name)
-                .unwrap_or(REACTION_TRIGGER_ORDER.len())
-        });
+        entries.sort_by_key(|e| reaction_priority(&e.name));
         let n = entries.len();
         Self {
             entries,
             locks: BTreeMap::new(),
-            notified: vec![false; n],
+            notified: vec![None; n],
             armed: BTreeMap::new(),
             last_fist: None,
             last_frustration: BTreeMap::new(),
@@ -172,14 +197,21 @@ impl ReactionTriggerManager {
             *n = n.saturating_sub(1);
         }
     }
-    pub fn notify(&mut self, trigger: &str) {
+    pub fn notify(&mut self, trigger: &str, now: f64) {
+        if !now.is_finite() {
+            return;
+        }
+        self.notified.resize(self.entries.len(), None);
         for (i, e) in self.entries.iter().enumerate() {
             if e.name == trigger {
-                self.notified[i] = true;
+                self.notified[i] = Some(now);
             }
         }
     }
     pub fn objective_achieved(&mut self, objective: &str, now: f64, rng: &mut impl Rng) {
+        if !now.is_finite() {
+            return;
+        }
         for (i, e) in self.entries.iter().enumerate() {
             for p in e.objective_triggers.iter().flatten() {
                 if p.objective == objective
@@ -195,18 +227,36 @@ impl ReactionTriggerManager {
             }
         }
     }
+    /// Arbitrate the pending reactions and return the single winner, if any.
+    ///
+    /// Only the winner is consumed. The others stay pending until they win a later check or their
+    /// notification expires, so a safety reaction can never be silently eaten by a less urgent
+    /// one that happened to fire in the same tick.
     pub fn check(&mut self, c: &SelectionContext) -> Vec<ReactionTrigger> {
-        let mut fired = Vec::new();
-        for (i, e) in self.entries.iter().enumerate() {
+        if !c.now.is_finite() {
+            return Vec::new();
+        }
+        self.notified.resize(self.entries.len(), None);
+        for i in 0..self.entries.len() {
+            let e = self.entries[i].clone();
+            if self.notified[i]
+                .is_some_and(|at| at > c.now || c.now - at > REACTION_NOTIFICATION_TTL_SECS)
+            {
+                self.notified[i] = None;
+            }
+            if c.running_reaction.as_deref() == Some(e.name.as_str()) {
+                // The reaction is already running: a fresh notification of the same trigger must
+                // not restart it, now or after it ends.
+                self.notified[i] = None;
+                continue;
+            }
             if self.locks.get(&e.name).copied().unwrap_or(0) > 0 {
                 continue;
             }
-            if let Some(running) = &c.running_reaction {
-                if running != &e.name
-                    && !c.interruptible.contains(&(e.name.clone(), running.clone()))
-                {
-                    continue;
-                }
+            if c.running_reaction.as_ref().is_some_and(|running| {
+                !c.interruptible.contains(&(e.name.clone(), running.clone()))
+            }) {
+                continue;
             }
             let running = c.running.contains(&e.behavior_id);
             let runnable = running || c.is_runnable(&e.behavior_id);
@@ -230,13 +280,12 @@ impl ReactionTriggerManager {
             } else if let Some(kind) = &e.wants_to_run_type {
                 c.wants_to_run.contains(kind) && runnable
             } else {
-                self.notified[i] && runnable
+                self.notified[i].is_some() && runnable
             };
             if !trigger {
                 continue;
             }
-            fired.push(e.clone());
-            self.notified[i] = false;
+            self.notified[i] = None;
             if e.objective_triggers.is_some() {
                 self.armed.remove(&i);
                 self.last_fist = Some(c.now);
@@ -244,7 +293,91 @@ impl ReactionTriggerManager {
             if e.max_confidence.is_some() {
                 self.last_frustration.insert(i, c.now);
             }
+            return vec![e];
         }
-        fired
+        Vec::new()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn entry(name: &str) -> ReactionTrigger {
+        ReactionTrigger {
+            name: name.into(),
+            behavior_id: format!("{name}Behavior"),
+            should_resume_last: false,
+            objective_triggers: None,
+            max_confidence: None,
+            cooldown_secs: None,
+            wants_to_run_type: None,
+        }
+    }
+    fn context(now: f64) -> SelectionContext {
+        SelectionContext {
+            now,
+            ..Default::default()
+        }
+    }
+    fn names(fired: Vec<ReactionTrigger>) -> Vec<String> {
+        fired.into_iter().map(|e| e.name).collect()
+    }
+
+    #[test]
+    fn safety_reaction_wins_and_the_loser_stays_pending() {
+        let mut manager =
+            ReactionTriggerManager::new(vec![entry("Hiccup"), entry("CliffDetected")]);
+        manager.notify("Hiccup", 10.);
+        manager.notify("CliffDetected", 10.);
+        assert_eq!(names(manager.check(&context(10.))), ["CliffDetected"]);
+        // The hiccup was not consumed by the cliff reaction: it fires on the next check.
+        assert_eq!(names(manager.check(&context(11.))), ["Hiccup"]);
+        assert!(manager.check(&context(12.)).is_empty());
+    }
+
+    #[test]
+    fn picked_up_wins_over_hiccup() {
+        let mut manager =
+            ReactionTriggerManager::new(vec![entry("Hiccup"), entry("RobotPickedUp")]);
+        manager.notify("Hiccup", 0.);
+        manager.notify("RobotPickedUp", 0.);
+        assert_eq!(names(manager.check(&context(0.))), ["RobotPickedUp"]);
+    }
+
+    #[test]
+    fn pending_reaction_expires() {
+        let mut manager = ReactionTriggerManager::new(vec![entry("Hiccup")]);
+        manager.notify("Hiccup", 0.);
+        manager.lock("Hiccup");
+        assert!(manager.check(&context(1.)).is_empty());
+        manager.unlock("Hiccup");
+        assert!(
+            manager
+                .check(&context(REACTION_NOTIFICATION_TTL_SECS + 1.))
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn running_reaction_is_not_restarted_by_its_own_trigger() {
+        let mut manager = ReactionTriggerManager::new(vec![entry("CliffDetected")]);
+        manager.notify("CliffDetected", 0.);
+        let mut running = context(0.);
+        running.running_reaction = Some("CliffDetected".into());
+        running.running.insert("CliffDetectedBehavior".into());
+        assert!(manager.check(&running).is_empty());
+        // Nor does it fire again once the reaction has ended.
+        assert!(manager.check(&context(1.)).is_empty());
+    }
+
+    #[test]
+    fn non_finite_time_fires_nothing() {
+        let mut manager = ReactionTriggerManager::new(vec![entry("CliffDetected")]);
+        manager.notify("CliffDetected", f64::NAN);
+        assert!(manager.check(&context(0.)).is_empty());
+        manager.notify("CliffDetected", 0.);
+        assert!(manager.check(&context(f64::NAN)).is_empty());
+        assert_eq!(names(manager.check(&context(0.))), ["CliffDetected"]);
     }
 }
