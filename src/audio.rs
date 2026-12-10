@@ -185,7 +185,11 @@ impl TempDir {
             std::process::id(),
             rand::thread_rng().r#gen::<u64>()
         ));
-        std::fs::create_dir(&path)?;
+        let mut builder = std::fs::DirBuilder::new();
+        // The system temporary directory is shared: keep the decoded files private.
+        #[cfg(unix)]
+        std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+        builder.create(&path)?;
         Ok(Self(path))
     }
 }
@@ -194,7 +198,25 @@ impl Drop for TempDir {
         let _ = std::fs::remove_dir_all(&self.0);
     }
 }
-pub(crate) fn run_decoder(command: &mut std::process::Command, input: Option<&[u8]>) -> Result<()> {
+/// A file name that a program cannot take for an option.
+fn file_argument(path: &std::path::Path) -> std::path::PathBuf {
+    if path.as_os_str().as_encoded_bytes().starts_with(b"-") {
+        std::path::Path::new(".").join(path)
+    } else {
+        path.to_path_buf()
+    }
+}
+/// Whether the file that a process is writing has grown past `limit`.
+pub(crate) fn exceeds(path: &std::path::Path, limit: u64) -> bool {
+    std::fs::metadata(path).is_ok_and(|m| m.len() > limit)
+}
+/// Run a decoder, which is killed after 20 seconds or once `output` grows past `limit` bytes.
+pub(crate) fn run_decoder(
+    command: &mut std::process::Command,
+    input: Option<&[u8]>,
+    output: &std::path::Path,
+    limit: u64,
+) -> Result<()> {
     use std::{
         io::Write,
         process::Stdio,
@@ -218,7 +240,13 @@ pub(crate) fn run_decoder(command: &mut std::process::Command, input: Option<&[u
     }
     let start = Instant::now();
     loop {
-        if let Some(status) = child.try_wait()? {
+        let status = child.try_wait()?;
+        if exceeds(output, limit) {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(Error::LengthOverflow);
+        }
+        if let Some(status) = status {
             return if status.success() {
                 Ok(())
             } else {
@@ -233,11 +261,12 @@ pub(crate) fn run_decoder(command: &mut std::process::Command, input: Option<&[u
         std::thread::sleep(Duration::from_millis(10));
     }
 }
+const MAX_DECODED_BYTES: u64 = 64 << 20;
 fn read_decoded(path: &std::path::Path) -> Result<Vec<OutputAudio>> {
-    if std::fs::metadata(path)?.len() > 64 * 1024 * 1024 {
-        return Err(Error::LengthOverflow);
-    }
-    resample_wav(&std::fs::read(path)?, 60.)
+    resample_wav(
+        &crate::config::read_capped(path, MAX_DECODED_BYTES as usize)?,
+        60.,
+    )
 }
 pub fn load_wem(path: impl AsRef<std::path::Path>, decoder: &str) -> Result<Vec<OutputAudio>> {
     let tmp = TempDir::new()?;
@@ -246,8 +275,10 @@ pub fn load_wem(path: impl AsRef<std::path::Path>, decoder: &str) -> Result<Vec<
         std::process::Command::new(decoder)
             .arg("-o")
             .arg(&wav)
-            .arg(path.as_ref()),
+            .arg(file_argument(path.as_ref())),
         None,
+        &wav,
+        MAX_DECODED_BYTES,
     )?;
     read_decoded(&wav)
 }
@@ -278,6 +309,8 @@ pub fn synthesize_speech(
             .arg(&wav)
             .arg("--stdin"),
         Some(text.as_bytes()),
+        &wav,
+        MAX_DECODED_BYTES,
     )?;
     read_decoded(&wav)
 }
@@ -289,4 +322,42 @@ pub fn resample_wav(data: &[u8], max_seconds: f64) -> Result<Vec<OutputAudio>> {
             .map(|n| n as i16)
             .collect::<Vec<_>>(),
     ))
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+
+    #[test]
+    fn temporary_directories_are_private() {
+        let tmp = TempDir::new().unwrap();
+        let mode = std::fs::metadata(&tmp.0).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o700);
+    }
+
+    #[test]
+    fn a_decoder_is_stopped_when_its_output_is_too_large() {
+        let tmp = TempDir::new().unwrap();
+        let output = tmp.0.join("out");
+        let start = std::time::Instant::now();
+        let result = run_decoder(
+            std::process::Command::new("sh")
+                .args(["-c", "printf 0123456789 > \"$0\"; exec sleep 15"])
+                .arg(&output),
+            None,
+            &output,
+            4,
+        );
+        assert!(matches!(result, Err(Error::LengthOverflow)), "{result:?}");
+        assert!(start.elapsed().as_secs() < 10);
+    }
+
+    #[test]
+    fn file_names_are_not_options() {
+        let path = std::path::Path::new("-x.wem");
+        assert_eq!(file_argument(path), std::path::Path::new("./-x.wem"));
+        let path = std::path::Path::new("sounds/a.wem");
+        assert_eq!(file_argument(path), path);
+    }
 }

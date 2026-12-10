@@ -2,6 +2,14 @@
 //! All offsets are relative and validated; no generated unsafe accessor is used.
 use crate::{Error, Result};
 use serde_json::{Map, Value, json};
+pub(crate) const MAX_FILE_BYTES: usize = 32 << 20;
+const MAX_DECODED_BYTES: usize = 64 << 20;
+const VALUE_BYTES: usize = std::mem::size_of::<Value>();
+
+fn charge(remaining: &mut usize, amount: usize) -> Result<()> {
+    *remaining = remaining.checked_sub(amount).ok_or(Error::LengthOverflow)?;
+    Ok(())
+}
 fn schema() -> Value {
     serde_json::from_str(include_str!("../protocol/animation_schema.json"))
         .expect("embedded animation schema")
@@ -47,7 +55,14 @@ fn scalar(data: &[u8], at: usize, t: &str) -> Result<Value> {
         _ => return Err(Error::Invalid("FlatBuffer scalar")),
     })
 }
-fn read_table(data: &[u8], at: usize, name: &str, schema: &Value, depth: usize) -> Result<Value> {
+fn read_table(
+    data: &[u8],
+    at: usize,
+    name: &str,
+    schema: &Value,
+    depth: usize,
+    remaining: &mut usize,
+) -> Result<Value> {
     if depth > 32 {
         return Err(Error::Invalid("FlatBuffer nesting"));
     }
@@ -63,10 +78,12 @@ fn read_table(data: &[u8], at: usize, name: &str, schema: &Value, depth: usize) 
     let fields = schema[name]
         .as_array()
         .ok_or(Error::Invalid("animation table"))?;
+    charge(remaining, VALUE_BYTES)?;
     let mut object = Map::new();
     for (i, field) in fields.iter().enumerate() {
         let name = field["name"].as_str().unwrap();
         let typ = field["type"].as_str().unwrap();
+        charge(remaining, VALUE_BYTES * 2 + name.len())?;
         let slot = vt + 4 + i * 2;
         let offset = if slot + 2 <= vt + vlen {
             u16::from_le_bytes(bytes(data, slot)?) as usize
@@ -88,6 +105,7 @@ fn read_table(data: &[u8], at: usize, name: &str, schema: &Value, depth: usize) 
             if typ == "string" {
                 let start = target(data, field_at)?;
                 let len = u32_at(data, start)?;
+                charge(remaining, len)?;
                 let raw = data
                     .get(
                         start + 4
@@ -109,18 +127,30 @@ fn read_table(data: &[u8], at: usize, name: &str, schema: &Value, depth: usize) 
                 {
                     return Err(Error::Truncated);
                 }
+                // Charge each occurrence, including offsets that alias the same table.
+                charge(
+                    remaining,
+                    n.checked_mul(VALUE_BYTES).ok_or(Error::LengthOverflow)?,
+                )?;
                 let mut arr = Vec::with_capacity(n);
                 for j in 0..n {
                     let p = start + 4 + j * w;
                     arr.push(if schema.get(inner).is_some() {
-                        read_table(data, target(data, p)?, inner, schema, depth + 1)?
+                        read_table(data, target(data, p)?, inner, schema, depth + 1, remaining)?
                     } else {
                         scalar(data, p, inner)?
                     });
                 }
                 Value::Array(arr)
             } else if schema.get(typ).is_some() {
-                read_table(data, target(data, field_at)?, typ, schema, depth + 1)?
+                read_table(
+                    data,
+                    target(data, field_at)?,
+                    typ,
+                    schema,
+                    depth + 1,
+                    remaining,
+                )?
             } else {
                 scalar(data, field_at, typ)?
             }
@@ -130,7 +160,18 @@ fn read_table(data: &[u8], at: usize, name: &str, schema: &Value, depth: usize) 
     Ok(Value::Object(object))
 }
 pub fn decode(data: &[u8]) -> Result<Value> {
-    read_table(data, u32_at(data, 0)?, "AnimClips", &schema(), 0)
+    if data.len() > MAX_FILE_BYTES {
+        return Err(Error::LengthOverflow);
+    }
+    let mut remaining = MAX_DECODED_BYTES;
+    read_table(
+        data,
+        u32_at(data, 0)?,
+        "AnimClips",
+        &schema(),
+        0,
+        &mut remaining,
+    )
 }
 struct Writer {
     data: Vec<u8>,

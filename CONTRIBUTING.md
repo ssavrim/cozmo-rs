@@ -39,7 +39,7 @@ cargo test --locked --workspace --all-targets --all-features
 cargo test --locked --doc
 RUSTDOCFLAGS='-D warnings' cargo doc --no-deps
 cargo xtask && git diff --exit-code
-cargo +1.85.0 test --locked --all-targets
+cargo +1.85.0 test --locked --workspace --all-targets --all-features
 ```
 
 `cargo xtask && git diff --exit-code` fails when the generated code differs from

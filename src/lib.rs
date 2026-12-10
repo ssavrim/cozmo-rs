@@ -47,3 +47,9 @@ pub use client::Client;
 pub use error::{Error, Result};
 pub use frame::{Frame, FrameType};
 pub use protocol::{Message, Packet};
+
+// Dependencies whose types appear in the public API.
+/// The `image` crate (`image` itself is a module of this crate).
+pub use ::image as image_crate;
+pub use rand;
+pub use serde_json;

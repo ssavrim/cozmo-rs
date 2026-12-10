@@ -29,7 +29,7 @@ robot and no original Cozmo application resources.
 | Test documentation examples | `cargo test --locked --doc` |
 | Build documentation with warnings as errors | `RUSTDOCFLAGS='-D warnings' cargo doc --no-deps` |
 | Regenerate protocol code and tests | `cargo xtask` |
-| Check minimum supported Rust, if installed | `cargo +1.85.0 test --locked --all-targets` |
+| Check minimum supported Rust, if installed | `cargo +1.85.0 test --locked --workspace --all-targets --all-features` |
 
 Use focused tests during development. For Rust changes, run formatting, clippy
 and the full tests; check documentation examples and builds when changing public

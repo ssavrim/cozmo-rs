@@ -36,7 +36,17 @@ pub struct Client {
     orientation: crate::sensors::Orientation,
     taps: crate::sensors::TapDetector,
     cube_gamma: std::collections::BTreeMap<u32, u8>,
+    /// The `event_id` of the last path sent by [`Client::go_to_pose`].
+    path_event_id: u16,
 }
+
+/// Farthest goal accepted by [`Client::go_to_pose`], in millimetres from the current pose.
+pub const MAX_PATH_DISTANCE: f32 = 1000.0;
+/// Largest heading change accepted by [`Client::go_to_pose`] for a relative pose, in radians.
+pub const MAX_PATH_TURN: f32 = 2.0 * std::f32::consts::PI;
+/// Longest timeout accepted by [`Client::go_to_pose`].
+pub const MAX_PATH_TIMEOUT: Duration = Duration::from_secs(60);
+
 impl Client {
     /// Connect, enable, set the origin/time, and wait for a first robot state.
     /// One timeout covers both the UDP handshake and robot initialization.
@@ -77,6 +87,7 @@ impl Client {
             orientation: Default::default(),
             taps: Default::default(),
             cube_gamma: Default::default(),
+            path_event_id: 0,
         };
         while !client.is_ready() {
             if cancelled() {
@@ -553,16 +564,40 @@ impl Client {
             speed_rad_per_sec: speed,
         })
     }
+    /// Drive along a straight line to `pose`, then turn to its heading, and wait until
+    /// the robot reports the path completed.
+    ///
+    /// With `relative`, `pose` is a translation and a heading change in the robot's
+    /// frame; otherwise it is an absolute pose with the robot's current origin. The goal
+    /// must be finite and at most [`MAX_PATH_DISTANCE`] away, a relative heading change at
+    /// most [`MAX_PATH_TURN`], and `timeout` neither zero nor above [`MAX_PATH_TIMEOUT`].
+    /// The robot state must be fresh, with the robot neither picked up, falling nor at a
+    /// cliff. All of this is checked before anything is sent.
+    ///
+    /// Only a `PATH_COMPLETED` event for this path is success: events carrying the
+    /// `event_id` of another path are ignored. An interruption, an unknown event, a
+    /// timeout, a pick up, a fall, a cliff or a stale state stops the motors and returns
+    /// an error.
     pub fn go_to_pose(
         &mut self,
         pose: robot::Pose,
         relative: bool,
         timeout: Duration,
     ) -> Result<()> {
+        if timeout.is_zero() || timeout > MAX_PATH_TIMEOUT {
+            return Err(Error::Invalid("path timeout"));
+        }
+        if ![pose.x, pose.y, pose.z, pose.angle_rad]
+            .iter()
+            .all(|v| v.is_finite())
+        {
+            return Err(Error::Invalid("pose"));
+        }
+        self.check_drive_state()?;
         let state = self
             .robot_state
             .as_ref()
-            .ok_or(Error::Invalid("missing pose"))?;
+            .ok_or(Error::Invalid("missing robot state"))?;
         let start = robot::Pose {
             x: state.pose_x,
             y: state.pose_y,
@@ -570,7 +605,35 @@ impl Client {
             angle_rad: state.pose_angle_rad,
             origin_id: state.pose_origin_id,
         };
+        if relative && pose.angle_rad.abs() > MAX_PATH_TURN {
+            return Err(Error::Invalid("pose heading"));
+        }
+        if !relative && pose.origin_id != start.origin_id {
+            return Err(Error::Invalid("pose origin"));
+        }
         let goal = if relative { start.relative(pose) } else { pose };
+        // Normalize the heading to [-pi, pi).
+        let angle_rad = (goal.angle_rad + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU)
+            - std::f32::consts::PI;
+        if ![goal.x, goal.y, angle_rad].iter().all(|v| v.is_finite())
+            || (goal.x - start.x).hypot(goal.y - start.y) > MAX_PATH_DISTANCE
+        {
+            return Err(Error::Invalid("pose distance"));
+        }
+        let deadline = Instant::now()
+            .checked_add(timeout)
+            .ok_or(Error::Invalid("path timeout"))?;
+        // Four reliable packets, plus the slot reserved for the stop: never leave half a
+        // path queued on the robot.
+        if self.connection.pending() + 4 >= crate::window::WINDOW_SIZE {
+            return Err(Error::WindowFull);
+        }
+        // Each path has its own event identifier, so that a late event of an earlier
+        // path cannot conclude this one.
+        self.path_event_id = self.path_event_id.wrapping_add(1).max(1);
+        let event_id = self.path_event_id;
+        // Discard the segments a failed earlier attempt may have left on the robot.
+        self.send(&ClearPath::default())?;
         self.send(&AppendPathSegLine {
             from_x: start.x,
             from_y: start.y,
@@ -583,24 +646,37 @@ impl Client {
         self.send(&AppendPathSegPointTurn {
             x: goal.x,
             y: goal.y,
-            angle_rad: goal.angle_rad,
+            angle_rad,
             angle_tolerance_rad: 0.01,
             speed_mmps: 40.,
             accel_mmps2: 20.,
             decel_mmps2: 20.,
             ..Default::default()
         })?;
-        self.send(&ExecutePath {
-            event_id: 1,
-            ..Default::default()
-        })?;
-        let start = Instant::now();
         let result = (|| {
-            while start.elapsed() < timeout {
-                if let Some(p) = self.poll(Duration::from_millis(20))? {
+            self.send(&ExecutePath {
+                event_id,
+                ..Default::default()
+            })?;
+            while Instant::now() < deadline {
+                let wait = deadline
+                    .saturating_duration_since(Instant::now())
+                    .min(Duration::from_millis(20));
+                if let Some(p) = self.poll(wait)? {
                     if let Ok(event) = p.parse::<PathFollowingEvent>() {
-                        if event.event_type != PathEventType::PATH_STARTED {
-                            return Ok(());
+                        if event.event_id == event_id {
+                            match event.event_type {
+                                PathEventType::PATH_COMPLETED => return Ok(()),
+                                PathEventType::PATH_STARTED => {}
+                                PathEventType::PATH_INTERRUPTED => {
+                                    return Err(Error::Detail("path interrupted".into()));
+                                }
+                                PathEventType(other) => {
+                                    return Err(Error::Detail(format!(
+                                        "unknown path event type {other}"
+                                    )));
+                                }
+                            }
                         }
                     }
                 }
@@ -638,7 +714,9 @@ impl Client {
         self.animation.play_audio(packets)
     }
     pub fn play_audio(&mut self, path: impl AsRef<std::path::Path>) -> Result<()> {
-        self.play_audio_packets(crate::audio::decode_wav(&std::fs::read(path)?)?)
+        // One minute of CD-quality stereo is about 10 MiB.
+        let wav = crate::config::read_capped(path, 64 << 20)?;
+        self.play_audio_packets(crate::audio::decode_wav(&wav)?)
     }
     pub fn play_wem(&mut self, path: impl AsRef<std::path::Path>, decoder: &str) -> Result<()> {
         self.play_audio_packets(crate::audio::load_wem(path, decoder)?)

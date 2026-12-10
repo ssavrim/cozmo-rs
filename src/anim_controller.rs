@@ -1,5 +1,11 @@
 //! 30-Hz animation scheduler with separate audio, face and action queues.
-use crate::{Result, anim::PreprocessedClip, image, procedural_face::FaceGenerator, protocol::*};
+use crate::{
+    Error, Result,
+    anim::{MAX_CLIP_MS, MAX_CLIP_PACKETS, PreprocessedClip},
+    image,
+    procedural_face::FaceGenerator,
+    protocol::*,
+};
 use std::collections::{BTreeMap, VecDeque};
 /// Frames kept queued on the robot ahead of playback.
 pub const LEAD_FRAMES: i64 = 7;
@@ -18,6 +24,49 @@ pub struct AnimationFrame {
     pub image: Option<Packet>,
     pub actions: Vec<Packet>,
 }
+/// A run of frames without content, or one frame with some.
+enum Run<T> {
+    Empty(usize),
+    Item(T),
+}
+/// One entry per animation frame. Frames without content are counted instead of stored, so the memory used
+/// depends on the number of keyframes and not on the duration of the animation.
+struct FrameQueue<T>(VecDeque<Run<T>>);
+impl<T> FrameQueue<T> {
+    fn push(&mut self, item: T) {
+        self.0.push_back(Run::Item(item));
+    }
+    fn push_empty(&mut self, count: usize) {
+        match self.0.back_mut() {
+            _ if count == 0 => {}
+            Some(Run::Empty(n)) => *n = n.saturating_add(count),
+            _ => self.0.push_back(Run::Empty(count)),
+        }
+    }
+    /// The content of the next frame, if it has some.
+    fn front(&self) -> Option<&T> {
+        match self.0.front() {
+            Some(Run::Item(item)) => Some(item),
+            _ => None,
+        }
+    }
+    /// Advance by one frame and return its content, if it had some.
+    fn pop(&mut self) -> Option<T> {
+        if let Some(Run::Empty(n)) = self.0.front_mut() {
+            if *n > 1 {
+                *n -= 1;
+                return None;
+            }
+        }
+        match self.0.pop_front() {
+            Some(Run::Item(item)) => Some(item),
+            _ => None,
+        }
+    }
+    fn clear(&mut self) {
+        self.0.clear();
+    }
+}
 pub struct AnimationController {
     pub enabled: bool,
     pub procedural_face_enabled: bool,
@@ -28,9 +77,9 @@ pub struct AnimationController {
     pub frames_sent: i64,
     pub animation_completed: bool,
     pub audio_completed: bool,
-    audio: VecDeque<Packet>,
-    images: VecDeque<Option<Packet>>,
-    actions: VecDeque<Vec<Packet>>,
+    audio: FrameQueue<Packet>,
+    images: FrameQueue<Packet>,
+    actions: FrameQueue<Vec<Packet>>,
     last_image: Packet,
     face: FaceGenerator,
     played_base: Option<i64>,
@@ -57,9 +106,9 @@ impl Default for AnimationController {
             frames_sent: 0,
             animation_completed: false,
             audio_completed: false,
-            audio: VecDeque::new(),
-            images: VecDeque::new(),
-            actions: VecDeque::new(),
+            audio: FrameQueue(VecDeque::new()),
+            images: FrameQueue(VecDeque::new()),
+            actions: FrameQueue(VecDeque::new()),
             last_image: DisplayImage {
                 image: vec![63, 63],
             }
@@ -100,7 +149,7 @@ impl AnimationController {
         let Some(pending) = self.bytes_pending() else {
             return true;
         };
-        let image = self.images.front().and_then(Option::as_ref);
+        let image = self.images.front();
         let size = Self::size(audio) + Self::size(image.unwrap_or(&self.last_image));
         if pending + size <= BUFFER_BYTES {
             return true;
@@ -164,7 +213,7 @@ impl AnimationController {
     }
     pub fn play_audio(&mut self, packets: Vec<OutputAudio>) -> Result<()> {
         for p in packets {
-            self.audio.push_back(p.to_packet()?);
+            self.audio.push(p.to_packet()?);
         }
         self.enabled = true;
         Ok(())
@@ -193,14 +242,18 @@ impl AnimationController {
         self.bytes_sent += Self::size(&end);
         Ok(vec![end, StopAllMotors::default().to_packet()?])
     }
+    /// Queue the frames of a clip. A clip longer than five minutes, or with too many packets, is rejected
+    /// without changing the queue.
     pub fn enqueue(&mut self, clip: &PreprocessedClip) -> Result<u8> {
-        self.enabled = true;
-        let id = self.next_id;
-        self.next_id = self.next_id % 255 + 1;
-        self.images.push_back(None);
-        self.actions
-            .push_back(vec![StartAnimation { anim_id: id }.to_packet()?]);
         let start = clip.keyframes.keys().next().copied().unwrap_or(0);
+        let end = clip.keyframes.keys().next_back().copied().unwrap_or(0);
+        let count = clip
+            .keyframes
+            .values()
+            .fold(0usize, |n, packets| n.saturating_add(packets.len()));
+        if end - start > MAX_CLIP_MS || count > MAX_CLIP_PACKETS {
+            return Err(Error::LengthOverflow);
+        }
         let mut frames = BTreeMap::<usize, AnimationFrame>::new();
         for (at, packets) in &clip.keyframes {
             let index = ((*at - start) as f64 * 30. / 1000.).round_ties_even() as usize;
@@ -218,19 +271,38 @@ impl AnimationController {
                 }
             }
         }
-        let count = frames.keys().last().map(|n| n + 1).unwrap_or(0);
-        self.audio.push_back(OutputSilence::default().to_packet()?);
-        for i in 0..count {
-            let frame = frames.remove(&i).unwrap_or_default();
-            self.audio
-                .push_back(frame.audio.unwrap_or(OutputSilence::default().to_packet()?));
-            self.images.push_back(frame.image);
-            self.actions.push_back(frame.actions);
+        let id = self.next_id;
+        let begin = StartAnimation { anim_id: id }.to_packet()?;
+        let finish = EndAnimation::default().to_packet()?;
+        self.enabled = true;
+        self.next_id = self.next_id % 255 + 1;
+        self.audio.push_empty(1);
+        self.images.push_empty(1);
+        self.actions.push(vec![begin]);
+        let mut next = 0;
+        for (index, frame) in frames {
+            let gap = index - next;
+            self.audio.push_empty(gap);
+            self.images.push_empty(gap);
+            self.actions.push_empty(gap);
+            match frame.audio {
+                Some(audio) => self.audio.push(audio),
+                None => self.audio.push_empty(1),
+            }
+            match frame.image {
+                Some(image) => self.images.push(image),
+                None => self.images.push_empty(1),
+            }
+            if frame.actions.is_empty() {
+                self.actions.push_empty(1);
+            } else {
+                self.actions.push(frame.actions);
+            }
+            next = index + 1;
         }
-        self.audio.push_back(OutputSilence::default().to_packet()?);
-        self.images.push_back(None);
-        self.actions
-            .push_back(vec![EndAnimation::default().to_packet()?]);
+        self.audio.push_empty(1);
+        self.images.push_empty(1);
+        self.actions.push(vec![finish]);
         Ok(id)
     }
     pub fn tick(&mut self, now: f64) -> Result<Vec<Packet>> {
@@ -240,14 +312,14 @@ impl AnimationController {
         if !self.enabled || now < self.next_frame || !self.has_room_for_next_frame(now) {
             return Ok(vec![]);
         }
-        let audio = self.audio.pop_front();
+        let audio = self.audio.pop();
         let has_audio = audio.as_ref().is_some_and(|p| p.id == OutputAudio::ID);
         if self.playing_audio && !has_audio {
             self.audio_completed = true;
         }
         self.playing_audio = has_audio;
         let mut packets = vec![audio.unwrap_or(OutputSilence::default().to_packet()?)];
-        let mut picture = self.images.pop_front().flatten();
+        let mut picture = self.images.pop();
         if picture.is_none()
             && self.procedural_face_enabled
             && !self.playing_animation
@@ -266,7 +338,7 @@ impl AnimationController {
             self.last_image = image;
         }
         packets.push(self.last_image.clone());
-        if let Some(actions) = self.actions.pop_front() {
+        if let Some(actions) = self.actions.pop() {
             for p in actions {
                 if p.id == StartAnimation::ID {
                     self.streaming_animation = true;
@@ -291,5 +363,56 @@ impl AnimationController {
         };
         self.next_frame = base + periods as f64 / 30.;
         Ok(packets)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn clip(times: &[u32]) -> PreprocessedClip {
+        let mut clip = PreprocessedClip::default();
+        for at in times {
+            clip.push(*at, AnimHead::default()).unwrap();
+        }
+        clip
+    }
+
+    #[test]
+    fn silent_frames_are_counted_and_still_played() {
+        let mut controller = AnimationController::default();
+        controller.enqueue(&clip(&[0, MAX_CLIP_MS])).unwrap();
+        assert!(controller.audio.0.len() < 10);
+        assert!(controller.images.0.len() < 10);
+        assert!(controller.actions.0.len() < 10);
+
+        let mut controller = AnimationController::default();
+        controller.enqueue(&clip(&[0, 1000])).unwrap();
+        let mut heads = vec![];
+        let mut ended = None;
+        for i in 0..40 {
+            for packet in controller.tick(i as f64).unwrap() {
+                if packet.id == AnimHead::ID {
+                    heads.push(i);
+                } else if packet.id == EndAnimation::ID {
+                    ended = Some(i);
+                }
+            }
+        }
+        // The start frame, then 31 frames for one second, then the end frame.
+        assert_eq!(heads, [1, 31]);
+        assert_eq!(ended, Some(32));
+    }
+
+    #[test]
+    fn oversized_clips_are_rejected_without_side_effects() {
+        let mut controller = AnimationController::default();
+        assert!(matches!(
+            controller.enqueue(&clip(&[0, u32::MAX])),
+            Err(Error::LengthOverflow)
+        ));
+        assert!(!controller.enabled);
+        assert!(controller.actions.0.is_empty());
+        assert_eq!(controller.enqueue(&clip(&[0, 60_000])).unwrap(), 1);
     }
 }

@@ -7,7 +7,7 @@ publish = false
 description = "Development tasks: generation of the protocol code"
 
 [dependencies]
-serde_json = "=1.0.145"
+serde_json = "1.0.145"
 
 [lints.rust]
 unsafe_code = "forbid"

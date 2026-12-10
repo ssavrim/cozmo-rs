@@ -1,1 +1,36 @@
 /target/
+
+# Nothing below belongs in the repository: see "What not to commit" in
+# CONTRIBUTING.md.
+
+# Network captures: they can show your network.
+*.pcap
+*.pcapng
+/captures/
+
+# Cozmo application packages and firmware.
+*.apk
+*.xapk
+*.obb
+*.safe
+
+# Resources extracted from the application (`cozmo resources prepare`).
+/assets/
+.cozmo-rs/
+cozmo_resources/
+resources-manifest.json
+AudioAssets/
+AudioAssets.zip
+*.wem
+*.bnk
+!/tests/fixtures/synthetic.bnk
+
+# Enrolled faces (biometric data) and camera images.
+faces/
+descriptor.bin
+face.png
+/camera/
+
+# Credentials.
+.env
+.env.*

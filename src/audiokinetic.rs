@@ -1,10 +1,17 @@
 //! Wwise v120 HIRC, media indexes and SoundbanksInfo XML.
-use crate::{Error, Result};
+use crate::{Error, Result, config};
 use std::{
     collections::{BTreeMap, BTreeSet},
     io::{Read, Seek, SeekFrom},
     path::{Path, PathBuf},
 };
+const MAX_BANK_BYTES: usize = 256 << 20;
+const MAX_TOTAL_BANK_BYTES: usize = 512 << 20;
+const MAX_MEDIA_BYTES: usize = 64 << 20;
+const MAX_XML_BYTES: usize = 32 << 20;
+const MAX_XML_NODES: usize = 500_000;
+/// The longest chain of parents followed in a hierarchy.
+const MAX_PARENTS: usize = 64;
 #[derive(Debug, Clone, Default)]
 pub struct Node {
     pub id: u32,
@@ -108,15 +115,18 @@ impl<'a> Reader<'a> {
         }
         Ok(ids)
     }
+    fn finite_f32(&mut self) -> Result<f32> {
+        let n = self.f32()?;
+        if !n.is_finite() {
+            return Err(Error::Invalid("Wwise float"));
+        }
+        Ok(n)
+    }
     fn value(&mut self, id: u8) -> Result<f64> {
         if matches!(id,0x0f|0x10|0x3a|0x2d..=0x35|0x37..=0x39) {
             Ok(self.i32()? as f64)
         } else {
-            let n = self.f32()?;
-            if !n.is_finite() {
-                return Err(Error::Invalid("Wwise float"));
-            }
-            Ok(n as f64)
+            Ok(f64::from(self.finite_f32()?))
         }
     }
     fn props(&mut self, node: &mut Node) -> Result<()> {
@@ -219,9 +229,9 @@ fn read_object(data: &[u8], kind: u8, id: u32, feedback: bool) -> Result<Node> {
                 }
                 30 => {
                     n.seek_relative = r.u8()? != 0;
-                    n.seek_value = r.f32()?;
-                    n.seek_min = r.f32()?;
-                    n.seek_max = r.f32()?;
+                    n.seek_value = r.finite_f32()?;
+                    n.seek_min = r.finite_f32()?;
+                    n.seek_max = r.finite_f32()?;
                     r.u8()?;
                     n.exceptions = r.exceptions()?;
                 }
@@ -305,14 +315,17 @@ fn read_object(data: &[u8], kind: u8, id: u32, feedback: bool) -> Result<Node> {
 impl Hierarchy {
     pub fn load(paths: impl IntoIterator<Item = PathBuf>) -> Result<Self> {
         let mut h = Self::default();
+        let mut remaining = MAX_TOTAL_BANK_BYTES;
         for p in paths {
-            h.add_bank(&p)?;
+            let bytes = config::read_capped(&p, MAX_BANK_BYTES.min(remaining))?;
+            remaining -= bytes.len();
+            h.add_bytes(&bytes, &p)?;
         }
         Ok(h)
     }
     pub fn add_bank(&mut self, path: impl AsRef<Path>) -> Result<()> {
         let path = path.as_ref();
-        let bytes = std::fs::read(path)?;
+        let bytes = config::read_capped(path, MAX_BANK_BYTES)?;
         self.add_bytes(&bytes, path)
     }
     pub fn add_bytes(&mut self, bytes: &[u8], path: &Path) -> Result<()> {
@@ -411,7 +424,7 @@ impl Hierarchy {
         let mut out = vec![];
         let mut id = id;
         while let Some(n) = self.objects.get(&id) {
-            if !seen.insert(id) {
+            if out.len() >= MAX_PARENTS || !seen.insert(id) {
                 break;
             }
             out.push(n);
@@ -441,13 +454,16 @@ impl MediaStore {
     }
     pub fn read(&self, id: u32) -> Result<Vec<u8>> {
         if let Some(path) = self.files.get(&id) {
-            return Ok(std::fs::read(path)?);
+            return config::read_capped(path, MAX_MEDIA_BYTES);
         }
         let media = self
             .hierarchy
             .media
             .get(&id)
             .ok_or(Error::Invalid("Wwise media ID"))?;
+        if media.size as usize > MAX_MEDIA_BYTES {
+            return Err(Error::LengthOverflow);
+        }
         let mut f = std::fs::File::open(&media.bank_path)?;
         f.seek(SeekFrom::Start(media.offset))?;
         let mut bytes = vec![0; media.size as usize];
@@ -466,8 +482,8 @@ impl InfoNode {
     pub fn parse(text: &str) -> Result<Self> {
         use quick_xml::events::Event;
         let mut reader = quick_xml::Reader::from_str(text);
-        reader.config_mut().trim_text(true);
         let mut stack = vec![Self::default()];
+        let mut nodes = 0;
         loop {
             match reader
                 .read_event()
@@ -478,6 +494,10 @@ impl InfoNode {
                         .as_bytes()
                         .get(reader.buffer_position().saturating_sub(2) as usize)
                         == Some(&b'/');
+                    nodes += 1;
+                    if nodes > MAX_XML_NODES {
+                        return Err(Error::LengthOverflow);
+                    }
                     let mut node = Self {
                         tag: String::from_utf8_lossy(e.name().as_ref()).into_owned(),
                         ..Default::default()
@@ -486,7 +506,7 @@ impl InfoNode {
                         let a = a.map_err(|e| Error::Detail(e.to_string()))?;
                         node.attributes.insert(
                             String::from_utf8_lossy(a.key.as_ref()).into_owned(),
-                            a.unescape_value()
+                            a.normalized_value(quick_xml::XmlVersion::Implicit1_0)
                                 .map_err(|e| Error::Detail(e.to_string()))?
                                 .into_owned(),
                         );
@@ -500,16 +520,32 @@ impl InfoNode {
                         stack.push(node);
                     }
                 }
-                Event::Text(e) => stack
-                    .last_mut()
-                    .unwrap()
-                    .text
-                    .push_str(&e.unescape().map_err(|e| Error::Detail(e.to_string()))?),
+                Event::Text(e) => stack.last_mut().unwrap().text.push_str(
+                    &e.xml10_content()
+                        .map_err(|e| Error::Detail(e.to_string()))?,
+                ),
+                // Entity references arrive apart from the surrounding text.
+                Event::GeneralRef(e) => {
+                    let text = &mut stack.last_mut().unwrap().text;
+                    if let Some(c) = e
+                        .resolve_char_ref()
+                        .map_err(|e| Error::Detail(e.to_string()))?
+                    {
+                        text.push(c);
+                    } else {
+                        let name = e.decode().map_err(|e| Error::Detail(e.to_string()))?;
+                        text.push_str(
+                            quick_xml::escape::resolve_predefined_entity(&name)
+                                .ok_or(Error::Invalid("XML entity"))?,
+                        );
+                    }
+                }
                 Event::End(_) => {
                     if stack.len() < 2 {
                         return Err(Error::Invalid("XML nesting"));
                     }
-                    let node = stack.pop().unwrap();
+                    let mut node = stack.pop().unwrap();
+                    node.text = node.text.trim().to_owned();
                     stack.last_mut().unwrap().children.push(node);
                 }
                 Event::Eof => break,
@@ -519,7 +555,9 @@ impl InfoNode {
         if stack.len() != 1 {
             return Err(Error::Truncated);
         }
-        Ok(stack.pop().unwrap())
+        let mut root = stack.pop().unwrap();
+        root.text = root.text.trim().to_owned();
+        Ok(root)
     }
     pub fn child(&self, name: &str) -> Option<&Self> {
         self.children.iter().find(|c| c.tag == name)
@@ -536,5 +574,5 @@ impl InfoNode {
     }
 }
 pub fn load_soundbanksinfo(path: impl AsRef<Path>) -> Result<InfoNode> {
-    InfoNode::parse(&std::fs::read_to_string(path)?)
+    InfoNode::parse(config::utf8(&config::read_capped(path, MAX_XML_BYTES)?)?)
 }
