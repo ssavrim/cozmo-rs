@@ -92,7 +92,8 @@ integration checks that they are up to date. Adding a message also requires its
 reference encodings.
 
 The other data of `tests/fixtures` is fixed: reference animations, screen images,
-audio, needs, markers and face descriptors.
+audio, needs, markers and face descriptors. Its
+[manifest](../tests/fixtures/README.md) records where each file comes from.
 
 An optional check runs on prepared resources:
 
