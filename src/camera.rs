@@ -3,7 +3,7 @@ use crate::{
     Error, Result,
     protocol::{ImageChunk, ImageEncoding, ImageResolution},
 };
-use image::{DynamicImage, GrayImage, RgbImage, imageops::FilterType};
+use image::{DynamicImage, GrayImage, ImageFormat, ImageReader, RgbImage, imageops::FilterType};
 mod tables {
     include!("camera_tables.rs");
 }
@@ -49,6 +49,15 @@ pub fn minimized_to_jpeg(data: &[u8], width: u32, height: u32, color: bool) -> R
     }
     out.extend_from_slice(&[255, 217]);
     Ok(out)
+}
+/// Decode a JPEG no larger than the announced image, checked on its header before any pixel is decoded.
+fn decode_jpeg(data: &[u8], width: u32, height: u32) -> Result<RgbImage> {
+    let reader = || ImageReader::with_format(std::io::Cursor::new(data), ImageFormat::Jpeg);
+    let (w, h) = reader().into_dimensions()?;
+    if w > width || h > height {
+        return Err(Error::Invalid("camera dimensions"));
+    }
+    Ok(reader().decode()?.to_rgb8())
 }
 #[derive(Debug, Clone)]
 pub struct CameraFrame {
@@ -123,7 +132,7 @@ impl Assembler {
                     height,
                     color,
                 )?;
-                let decoded = image::load_from_memory(&jpg)?.to_rgb8();
+                let decoded = decode_jpeg(&jpg, width, height)?;
                 if color {
                     image::imageops::resize(&decoded, width, height, FilterType::CatmullRom)
                 } else {
@@ -133,7 +142,7 @@ impl Assembler {
             ImageEncoding::JPEG_GRAY
             | ImageEncoding::JPEG_COLOR
             | ImageEncoding::JPEG_COLOR_HALF_WIDTH => {
-                let decoded = image::load_from_memory(&bytes)?.to_rgb8();
+                let decoded = decode_jpeg(&bytes, width, height)?;
                 if first.image_encoding == ImageEncoding::JPEG_COLOR_HALF_WIDTH {
                     image::imageops::resize(&decoded, width, height, FilterType::CatmullRom)
                 } else {
@@ -167,5 +176,24 @@ impl CameraConfig {
             [0., self.focal_length[1], self.center[1]],
             [0., 0., 1.],
         ]
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_jpeg_larger_than_announced_is_rejected_from_its_header() {
+        let mut jpeg = std::io::Cursor::new(Vec::new());
+        GrayImage::new(64, 48)
+            .write_to(&mut jpeg, ImageFormat::Jpeg)
+            .unwrap();
+        let jpeg = jpeg.into_inner();
+        assert!(decode_jpeg(&jpeg, 64, 48).is_ok());
+        assert!(matches!(
+            decode_jpeg(&jpeg, 40, 30),
+            Err(Error::Invalid("camera dimensions"))
+        ));
     }
 }

@@ -1,16 +1,20 @@
 //! Marker library extraction, NPZ interchange, probe matching and planar pose geometry.
-use crate::{Error, Result};
+use crate::{Error, Result, config};
 use image::GrayImage;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::{
-    collections::VecDeque,
-    io::{Read, Write},
-    path::Path,
-};
+use std::{collections::VecDeque, io::Write, path::Path};
 pub const ENGINE_LIBRARY: &str = "lib/armeabi-v7a/libcozmoEngine.so";
 pub const LIBRARY_FILENAME: &str = "cozmo_resources/config/engine/vision/markers.npz";
 const ENGINE_SHA: &str = "02263c07f6bb60f4d7f351a3667dca84fd3e6c0fc6f838e18b5de7cf4e2989e1";
+const MAX_MEMBER_BYTES: usize = 32 << 20;
+// The reference library has 1024 probes, 598 symbols, 150 labels and 5 offsets.
+const MAX_PROBES: usize = 4096;
+const MAX_SYMBOLS: usize = 8192;
+const MAX_OFFSETS: usize = 64;
+/// The label of the symbols that are not a marker, and the type of the markers that are ignored.
+const INVALID_LABEL: usize = 149;
+const INVALID_TYPE: i32 = 3;
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MarkerLibrary {
     pub probes: Vec<Vec<u8>>,
@@ -45,8 +49,32 @@ impl MarkerLibrary {
                 .iter()
                 .any(|l| *l < 0 || *l as usize >= self.types.len())
             || self.corner_orders.iter().flatten().any(|n| *n > 3)
+            || n > MAX_PROBES
+            || self.probes.len() > MAX_SYMBOLS
+            || self.types.len() > MAX_SYMBOLS
+            || self.offsets_x.len() > MAX_OFFSETS
+            || [
+                &self.centers_x,
+                &self.centers_y,
+                &self.offsets_x,
+                &self.offsets_y,
+            ]
+            .into_iter()
+            .flatten()
+            .any(|v| !v.is_finite())
         {
             return Err(Error::Invalid("marker library"));
+        }
+        // The entries of the labels that are never reported may hold anything.
+        for (label, order) in self.corner_orders.iter().enumerate() {
+            if label == INVALID_LABEL || self.types[label] == INVALID_TYPE {
+                continue;
+            }
+            let mut sorted = *order;
+            sorted.sort_unstable();
+            if sorted != [0, 1, 2, 3] || !self.orientations[label].is_finite() {
+                return Err(Error::Invalid("marker corner order or orientation"));
+            }
         }
         Ok(())
     }
@@ -75,9 +103,10 @@ impl MarkerLibrary {
         }
         let read = |addr: usize, size: usize| -> Result<&[u8]> {
             for (v, o, n) in &segments {
-                if addr >= *v && addr.checked_add(size).is_some_and(|end| end <= v + n) {
-                    let start = o + addr - v;
-                    return engine.get(start..start + size).ok_or(Error::Truncated);
+                if addr >= *v && addr.checked_add(size).is_some_and(|end| end - v <= *n) {
+                    let start = o.checked_add(addr - v).ok_or(Error::LengthOverflow)?;
+                    let end = start.checked_add(size).ok_or(Error::LengthOverflow)?;
+                    return engine.get(start..end).ok_or(Error::Truncated);
                 }
             }
             Err(Error::Invalid("ELF virtual address"))
@@ -215,12 +244,11 @@ impl MarkerLibrary {
     pub fn load(path: impl AsRef<Path>) -> Result<Self> {
         let mut zip = zip::ZipArchive::new(std::fs::File::open(path)?)?;
         let mut get = |name: &str, dtype: &str| -> Result<Vec<u8>> {
-            let mut file = zip.by_name(&format!("{name}.npy"))?;
-            if file.size() > 32 << 20 {
+            let file = zip.by_name(&format!("{name}.npy"))?;
+            if file.size() > MAX_MEMBER_BYTES as u64 {
                 return Err(Error::LengthOverflow);
             }
-            let mut b = vec![];
-            file.read_to_end(&mut b)?;
+            let b = config::read_capped_from(file, MAX_MEMBER_BYTES)?;
             if b.get(..6) != Some(b"\x93NUMPY") {
                 return Err(Error::Invalid("NPY header"));
             }
@@ -229,12 +257,13 @@ impl MarkerLibrary {
                 2 => (12, u32::from_le_bytes(at(&b, 8)?) as usize),
                 _ => return Err(Error::Invalid("NPY version")),
             };
-            let header = std::str::from_utf8(b.get(offset..offset + len).ok_or(Error::Truncated)?)
+            let end = usize::checked_add(offset, len).ok_or(Error::LengthOverflow)?;
+            let header = std::str::from_utf8(b.get(offset..end).ok_or(Error::Truncated)?)
                 .map_err(|_| Error::Invalid("NPY encoding"))?;
             if !header.contains(dtype) || header.contains("True") {
                 return Err(Error::Invalid("NPY dtype or order"));
             }
-            Ok(b.get(offset + len..).ok_or(Error::Truncated)?.to_vec())
+            Ok(b.get(end..).ok_or(Error::Truncated)?.to_vec())
         };
         let labels: Vec<i16> = get("labels", "i2")?
             .chunks_exact(2)
@@ -244,10 +273,14 @@ impl MarkerLibrary {
             .chunks_exact(4)
             .map(|b| f32::from_le_bytes(b.try_into().unwrap()))
             .collect();
-        if centers_x.is_empty() {
-            return Err(Error::Invalid("empty marker centers"));
+        if centers_x.is_empty() || centers_x.len() > MAX_PROBES {
+            return Err(Error::Invalid("marker center count"));
         }
-        let probes = get("probes", "u1")?
+        let probes = get("probes", "u1")?;
+        if probes.len() / centers_x.len() > MAX_SYMBOLS {
+            return Err(Error::LengthOverflow);
+        }
+        let probes = probes
             .chunks_exact(centers_x.len())
             .map(|b| b.to_vec())
             .collect();
@@ -317,6 +350,9 @@ pub fn marker_size_mm(t: i32) -> Option<[f64; 2]> {
     }
 }
 pub fn homography_from_corners(c: [[f64; 2]; 4]) -> Result<[[f64; 3]; 3]> {
+    if c.iter().flatten().any(|v| !v.is_finite()) {
+        return Err(Error::Invalid("marker corners"));
+    }
     let mut a = [[0.; 9]; 8];
     for (i, (x, y)) in [(0., 0.), (1., 0.), (1., 1.), (0., 1.)]
         .into_iter()
@@ -349,11 +385,15 @@ pub fn homography_from_corners(c: [[f64; 2]; 4]) -> Result<[[f64; 3]; 3]> {
             }
         }
     }
-    Ok([
+    let h = [
         [a[0][8], a[1][8], a[2][8]],
         [a[3][8], a[4][8], a[5][8]],
         [a[6][8], a[7][8], 1.],
-    ])
+    ];
+    if h.iter().flatten().any(|v| !v.is_finite()) {
+        return Err(Error::Invalid("degenerate marker quad"));
+    }
+    Ok(h)
 }
 /// Symbols compared while the corners are refined, and the distance (times the threshold) above which a quad is
 /// not worth a closer look.
@@ -375,7 +415,7 @@ pub fn sample_probes(image: &GrayImage, h: [[f64; 3]; 3], library: &MarkerLibrar
                     u32::from(pixel_at(image, h, x, y))
                 })
                 .sum();
-            (sum / library.offsets_x.len() as u32) as u8
+            (sum / library.offsets_x.len().max(1) as u32) as u8
         })
         .collect()
 }
@@ -768,12 +808,12 @@ impl MarkerDetector {
         let corners = self.refine_corners(image, corners);
         let probes = sample_probes(image, homography_from_corners(corners).ok()?, &self.library);
         let (label, distance) = classify_probes(&probes, &self.library, self.threshold);
-        if label < 0 || label == 149 {
+        if label < 0 || label as usize == INVALID_LABEL {
             return None;
         }
         let label = label as usize;
         let marker_type = *self.library.types.get(label)?;
-        if marker_type == 3 {
+        if marker_type == INVALID_TYPE {
             return None;
         }
         let z = [corners[0], corners[3], corners[1], corners[2]];
@@ -814,7 +854,11 @@ pub fn estimate_marker_pose(
     let Some([width, height]) = size.or_else(|| marker_size_mm(marker.marker_type)) else {
         return Ok(None);
     };
-    if width <= 0. || height <= 0. || matrix[0][0] <= 0. || matrix[1][1] <= 0. {
+    if matrix.iter().flatten().any(|v| !v.is_finite())
+        || [width, height, matrix[0][0], matrix[1][1]]
+            .iter()
+            .any(|v| !v.is_finite() || *v <= 0.)
+    {
         return Err(Error::Invalid("camera geometry"));
     }
     let c = marker.corners;
@@ -861,6 +905,9 @@ pub fn estimate_marker_pose(
             (r1[1] - r2[0]) * f,
         ]
     };
+    if r.iter().chain(&t).any(|v| !v.is_finite()) {
+        return Err(Error::Invalid("marker pose"));
+    }
     Ok(Some((r, t)))
 }
 

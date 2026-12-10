@@ -103,14 +103,13 @@ pub fn number(v: &Value, key: &str) -> Result<f64> {
 pub(crate) fn number_or(v: &Value, key: &str, default: f64) -> Result<f64> {
     match v.get(key) {
         None => Ok(default),
-        Some(value) => finite_number(value)
-            .ok_or_else(|| Error::Detail(format!("invalid number {key}"))),
+        Some(value) => {
+            finite_number(value).ok_or_else(|| Error::Detail(format!("invalid number {key}")))
+        }
     }
 }
 pub(crate) fn finite_number(v: &Value) -> Option<f64> {
-    v
-        .as_f64()
-        .filter(|value| value.is_finite())
+    v.as_f64().filter(|value| value.is_finite())
 }
 pub fn string<'a>(v: &'a Value, key: &str) -> Result<&'a str> {
     v[key]

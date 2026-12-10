@@ -3,6 +3,8 @@ use crate::{Error, Result, config};
 use rand::Rng;
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, path::Path};
+/// The largest change of a need level, or random spread around it, that one action may have.
+const MAX_ACTION_CHANGE: f64 = 1e6;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum NeedId {
     Repair,
@@ -139,30 +141,35 @@ impl NeedsConfig {
                 if key.starts_with("BrokenPartThreshold") {
                     config
                         .broken_part_thresholds
-                        .push(v.as_f64().ok_or(Error::Invalid("part threshold"))?);
+                        .push(config::finite_number(v).ok_or(Error::Invalid("part threshold"))?);
                 }
             }
         }
         config.broken_part_thresholds.sort_by(|a, b| b.total_cmp(a));
         for entry in config::array(action, "actionDeltas")? {
             let action_id = config::string(entry, "actionId")?.to_string();
-            let deltas = std::array::from_fn(|i| {
-                entry[format!("{}Delta", NeedId::ALL[i].name().to_lowercase())]
-                    .as_f64()
-                    .unwrap_or(0.)
-            });
-            let ranges = std::array::from_fn(|i| {
-                entry[format!("{}Range", NeedId::ALL[i].name().to_lowercase())]
-                    .as_f64()
-                    .unwrap_or(0.)
-            });
+            let (mut deltas, mut ranges) = ([0.; 3], [0.; 3]);
+            for (i, need) in NeedId::ALL.into_iter().enumerate() {
+                let name = need.name().to_lowercase();
+                deltas[i] = config::number_or(entry, &format!("{name}Delta"), 0.)?;
+                ranges[i] = config::number_or(entry, &format!("{name}Range"), 0.)?;
+                if deltas[i].abs() > MAX_ACTION_CHANGE
+                    || !(0. ..=MAX_ACTION_CHANGE).contains(&ranges[i])
+                {
+                    return Err(Error::Invalid("need action delta or range"));
+                }
+            }
+            let cooldown_secs = config::number_or(entry, "cooldownSecs", 0.)?;
+            if cooldown_secs < 0. {
+                return Err(Error::Invalid("need action cooldown"));
+            }
             config.actions.insert(
                 action_id.clone(),
                 ActionDelta {
                     action_id,
                     deltas,
                     ranges,
-                    cooldown_secs: entry["cooldownSecs"].as_f64().unwrap_or(0.),
+                    cooldown_secs,
                 },
             );
         }
@@ -211,7 +218,7 @@ impl NeedsModel {
     }
     pub fn update(&mut self, now: f64, rng: &mut impl Rng) {
         let period = self.config.decay_period_seconds;
-        if period <= 0. || now < self.next_decay {
+        if !now.is_finite() || !period.is_finite() || period <= 0. || now < self.next_decay {
             return;
         }
         self.next_decay += ((now - self.next_decay) / period).floor() * period + period;
@@ -291,6 +298,9 @@ impl NeedsModel {
         let Some(action) = self.config.actions.get(name).cloned() else {
             return false;
         };
+        if !now.is_finite() {
+            return false;
+        }
         self.update(now, rng);
         let part = match name {
             "RepairHead" => Some(0),
@@ -308,13 +318,18 @@ impl NeedsModel {
         for i in 0..3 {
             let previous = self.levels[i];
             let spread = action.ranges[i];
+            // The fields are public: a range that is empty or not finite adds nothing.
             let delta = action.deltas[i]
-                + if spread != 0. {
+                + if spread > 0. && spread <= MAX_ACTION_CHANGE {
                     rng.gen_range(0.0..=2. * spread) - spread
                 } else {
                     0.
                 };
-            let mut level = (previous + delta).clamp(self.config.minimum, self.config.maximum);
+            let delta = if delta.is_finite() { delta } else { 0. };
+            // Unlike `clamp`, this does not panic on limits that were changed to be inconsistent.
+            let mut level = (previous + delta)
+                .max(self.config.minimum)
+                .min(self.config.maximum);
             let full = self.config.brackets[i][0];
             let reached = delta > 0. && level >= full;
             if i == 1 && reached && previous < full {

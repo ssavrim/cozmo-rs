@@ -15,14 +15,36 @@ pub fn body_gravity(accel: [f64; 3], head_angle_rad: f64) -> [f64; 3] {
     let (s, c) = head_angle_rad.sin_cos();
     [x * c - z * s, y, x * s + z * c]
 }
+/// The orientation shown by the readings, or `previous` if they cannot be used. Use
+/// [`try_detect_orientation`] to tell the two apart.
 pub fn detect_orientation(
     accel: [f64; 3],
     head: f64,
     pitch: Option<f64>,
     previous: Orientation,
 ) -> Orientation {
+    try_detect_orientation(accel, head, pitch, previous).unwrap_or(previous)
+}
+/// The orientation shown by the readings, or `None` if one of them is not finite. `previous` gives the
+/// hysteresis between orientations.
+pub fn try_detect_orientation(
+    accel: [f64; 3],
+    head: f64,
+    pitch: Option<f64>,
+    previous: Orientation,
+) -> Option<Orientation> {
+    if !head.is_finite() || pitch.is_some_and(|p| !p.is_finite()) {
+        return None;
+    }
     let [x, y, z] = body_gravity(accel, head);
-    let g = (x * x + y * y + z * z).sqrt().max(1.0);
+    let g = (x * x + y * y + z * z).sqrt();
+    // A non-finite acceleration, or one too large to square, gives a non-finite norm.
+    if !g.is_finite() {
+        return None;
+    }
+    Some(classify([x, y, z], g.max(1.0), pitch, previous))
+}
+fn classify([x, y, z]: [f64; 3], g: f64, pitch: Option<f64>, previous: Orientation) -> Orientation {
     // Upside down first: the pitch of an inverted robot is large too.
     if z / g < -0.7 {
         return Orientation::UpsideDown;
@@ -102,6 +124,9 @@ impl TapDetector {
             return false;
         }
         let magnitude = accel.iter().map(|a| a * a).sum::<f64>().sqrt();
+        if !magnitude.is_finite() {
+            return false;
+        }
         if !still {
             self.still_since = None;
             return false;

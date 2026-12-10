@@ -128,7 +128,10 @@ fn read_table(
                     return Err(Error::Truncated);
                 }
                 // Charge each occurrence, including offsets that alias the same table.
-                charge(remaining, n.checked_mul(VALUE_BYTES).ok_or(Error::LengthOverflow)?)?;
+                charge(
+                    remaining,
+                    n.checked_mul(VALUE_BYTES).ok_or(Error::LengthOverflow)?,
+                )?;
                 let mut arr = Vec::with_capacity(n);
                 for j in 0..n {
                     let p = start + 4 + j * w;
@@ -140,7 +143,14 @@ fn read_table(
                 }
                 Value::Array(arr)
             } else if schema.get(typ).is_some() {
-                read_table(data, target(data, field_at)?, typ, schema, depth + 1, remaining)?
+                read_table(
+                    data,
+                    target(data, field_at)?,
+                    typ,
+                    schema,
+                    depth + 1,
+                    remaining,
+                )?
             } else {
                 scalar(data, field_at, typ)?
             }
@@ -154,7 +164,14 @@ pub fn decode(data: &[u8]) -> Result<Value> {
         return Err(Error::LengthOverflow);
     }
     let mut remaining = MAX_DECODED_BYTES;
-    read_table(data, u32_at(data, 0)?, "AnimClips", &schema(), 0, &mut remaining)
+    read_table(
+        data,
+        u32_at(data, 0)?,
+        "AnimClips",
+        &schema(),
+        0,
+        &mut remaining,
+    )
 }
 struct Writer {
     data: Vec<u8>,

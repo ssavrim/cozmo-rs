@@ -23,7 +23,7 @@ pub const TRACKS: [&str; 10] = [
 ];
 pub(crate) const MAX_CLIP_MS: u32 = 5 * 60 * 1000;
 pub(crate) const MAX_CLIP_KEYFRAMES: usize = 20_000;
-pub(crate) const MAX_CLIP_PACKETS: usize = MAX_CLIP_KEYFRAMES * 2;
+pub(crate) const MAX_CLIP_PACKETS: usize = MAX_CLIP_KEYFRAMES * 4;
 const MAX_LIBRARY_BYTES: usize = 256 << 20;
 #[derive(Debug, Clone)]
 pub struct Keyframe {
@@ -32,10 +32,16 @@ pub struct Keyframe {
 }
 impl Keyframe {
     pub fn at(&self) -> u32 {
-        self.data["triggerTime_ms"].as_u64().unwrap_or(0).min(u32::MAX.into()) as u32
+        self.data["triggerTime_ms"]
+            .as_u64()
+            .unwrap_or(0)
+            .min(u32::MAX.into()) as u32
     }
     pub fn duration(&self) -> u32 {
-        self.data["durationTime_ms"].as_u64().unwrap_or(0).min(u32::MAX.into()) as u32
+        self.data["durationTime_ms"]
+            .as_u64()
+            .unwrap_or(0)
+            .min(u32::MAX.into()) as u32
     }
 }
 #[derive(Debug, Clone)]
@@ -128,7 +134,10 @@ impl AnimClips {
         flatbuffer::encode(&self.to_json())
     }
     pub fn load(path: impl AsRef<Path>) -> Result<Self> {
-        Self::from_json(&read_animation(path.as_ref(), &mut MAX_LIBRARY_BYTES.clone())?)
+        Self::from_json(&read_animation(
+            path.as_ref(),
+            &mut MAX_LIBRARY_BYTES.clone(),
+        )?)
     }
     pub fn save(&self, path: impl AsRef<Path>) -> Result<()> {
         let path = path.as_ref();
@@ -143,7 +152,11 @@ impl AnimClips {
 }
 fn read_animation(path: &Path, remaining_input: &mut usize) -> Result<Value> {
     let flat = path.extension().is_some_and(|s| s == "bin");
-    let limit = if flat { flatbuffer::MAX_FILE_BYTES } else { config::MAX_JSON_BYTES };
+    let limit = if flat {
+        flatbuffer::MAX_FILE_BYTES
+    } else {
+        config::MAX_JSON_BYTES
+    };
     let bytes = config::read_capped(path, limit.min(*remaining_input))?;
     *remaining_input -= bytes.len();
     if flat {
@@ -233,12 +246,11 @@ impl PreprocessedClip {
             match k.track.as_str() {
                 "HeadAngleKeyFrame" => {
                     let spread = integer("angleVariability_deg").max(0);
-                    let angle = integer("angle_deg").saturating_add(
-                        if spread > 0 {
-                            rng.gen_range(-spread..=spread)
-                        } else {
-                            0
-                        });
+                    let angle = integer("angle_deg").saturating_add(if spread > 0 {
+                        rng.gen_range(-spread..=spread)
+                    } else {
+                        0
+                    });
                     out.push(
                         at,
                         AnimHead {
@@ -249,12 +261,11 @@ impl PreprocessedClip {
                 }
                 "LiftHeightKeyFrame" => {
                     let spread = integer("heightVariability_mm").max(0);
-                    let height = integer("height_mm").saturating_add(
-                        if spread > 0 {
-                            rng.gen_range(-spread..=spread)
-                        } else {
-                            0
-                        });
+                    let height = integer("height_mm").saturating_add(if spread > 0 {
+                        rng.gen_range(-spread..=spread)
+                    } else {
+                        0
+                    });
                     out.push(
                         at,
                         AnimLift {
@@ -291,7 +302,8 @@ impl PreprocessedClip {
                         // The components of a clip are fractions of the full intensity.
                         let mut rgba = [0; 4];
                         for (out, value) in rgba.iter_mut().zip(a) {
-                            let value = config::finite_number(value).ok_or(Error::Invalid("backpack RGBA"))?;
+                            let value = config::finite_number(value)
+                                .ok_or(Error::Invalid("backpack RGBA"))?;
                             if !(0. ..=1.).contains(&value) {
                                 return Err(Error::Invalid("backpack RGBA"));
                             }
@@ -317,7 +329,8 @@ impl PreprocessedClip {
                             return Err(Error::Invalid("eye parameter count"));
                         }
                         for (i, n) in a.iter().enumerate() {
-                            p[offset + i] = config::finite_number(n).ok_or(Error::Invalid("eye parameter"))?;
+                            p[offset + i] =
+                                config::finite_number(n).ok_or(Error::Invalid("eye parameter"))?;
                         }
                     }
                     out.push(
@@ -542,7 +555,10 @@ impl AnimationLibrary {
                 let name = file.file_stem().unwrap().to_string_lossy().into_owned();
                 let bytes = config::read_capped(file, config::MAX_JSON_BYTES.min(remaining))?;
                 remaining -= bytes.len();
-                lib.groups.insert(name, AnimationGroup::from_json(&config::parse(config::utf8(&bytes)?)?)?);
+                lib.groups.insert(
+                    name,
+                    AnimationGroup::from_json(&config::parse(config::utf8(&bytes)?)?)?,
+                );
             }
         }
         for (name, target) in [
@@ -571,10 +587,12 @@ impl AnimationLibrary {
         let mut remaining = MAX_LIBRARY_BYTES;
         let mut remaining_input = MAX_LIBRARY_BYTES;
         for clip in self.clips.values() {
-            remaining = remaining.checked_sub(clip.name.len() * 2 + std::mem::size_of::<AnimClip>())
+            remaining = remaining
+                .checked_sub(clip.name.len() * 2 + std::mem::size_of::<AnimClip>())
                 .ok_or(Error::LengthOverflow)?;
             for frame in &clip.keyframes {
-                remaining = remaining.checked_sub(frame.track.len() + std::mem::size_of::<Keyframe>())
+                remaining = remaining
+                    .checked_sub(frame.track.len() + std::mem::size_of::<Keyframe>())
                     .ok_or(Error::LengthOverflow)?;
                 charge_library_value(&frame.data, &mut remaining)?;
             }
