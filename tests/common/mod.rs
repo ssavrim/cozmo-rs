@@ -127,26 +127,24 @@ impl Robot {
                             200
                         };
                         image_id += 1;
-                        connection
-                            .send(&ImageChunk {
-                                image_id,
-                                image_encoding: ImageEncoding::RAW_GRAY,
-                                image_resolution: ImageResolution::VERIFICATION_SNAPSHOT,
-                                image_chunk_count: 1,
-                                data: vec![value; 256],
-                                ..Default::default()
-                            })
-                            .unwrap();
+                        // The client may already have disconnected: telemetry is then dropped.
+                        let _ = connection.send(&ImageChunk {
+                            image_id,
+                            image_encoding: ImageEncoding::RAW_GRAY,
+                            image_resolution: ImageResolution::VERIFICATION_SNAPSHOT,
+                            image_chunk_count: 1,
+                            data: vec![value; 256],
+                            ..Default::default()
+                        });
                     }
                     for _ in 0..states.load(Ordering::SeqCst) {
-                        connection
-                            .send(&RobotState {
-                                battery_voltage: 3.9,
-                                status: flags.load(Ordering::SeqCst),
-                                pose_angle_rad: heading,
-                                ..Default::default()
-                            })
-                            .unwrap();
+                        // The client may already have disconnected: telemetry is then dropped.
+                        let _ = connection.send(&RobotState {
+                            battery_voltage: 3.9,
+                            status: flags.load(Ordering::SeqCst),
+                            pose_angle_rad: heading,
+                            ..Default::default()
+                        });
                     }
                     last_state = Instant::now();
                 }
