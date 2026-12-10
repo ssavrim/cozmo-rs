@@ -16,6 +16,10 @@ use std::{
 
 pub const TIMEOUT: Duration = Duration::from_secs(2);
 
+/// A path event the robot reports after `ExecutePath`: `None` echoes the `event_id` of
+/// the path, `Some` sends another one.
+pub type PathEvent = (Option<u16>, PathEventType);
+
 /// A robot on the loopback interface. It reports the status that the test sets, and the end of an animation
 /// unless told not to.
 pub struct Robot {
@@ -25,6 +29,8 @@ pub struct Robot {
     stop: Arc<AtomicBool>,
     /// States sent every 20 ms: more than one for a robot that also sends images and events.
     pub burst: Arc<AtomicU32>,
+    /// The events reported for each path, started then completed by default.
+    pub path_events: Arc<Mutex<Vec<PathEvent>>>,
     received: Arc<Mutex<Vec<u8>>>,
     server: Option<thread::JoinHandle<Vec<u8>>>,
 }
@@ -39,6 +45,11 @@ impl Robot {
         let burst = Arc::new(AtomicU32::new(1));
         let (flags, ends, done) = (status.clone(), animations_end.clone(), stop.clone());
         let states = burst.clone();
+        let path_events = Arc::new(Mutex::new(vec![
+            (None, PathEventType::PATH_STARTED),
+            (None, PathEventType::PATH_COMPLETED),
+        ]));
+        let paths = path_events.clone();
         let received = Arc::new(Mutex::new(Vec::new()));
         let received_thread = received.clone();
         let server = thread::spawn(move || {
@@ -61,6 +72,16 @@ impl Robot {
                             .parse::<TurnInPlaceAtAngularSpeed>()
                             .unwrap()
                             .speed_rad_per_sec;
+                    }
+                    if let Ok(path) = packet.parse::<ExecutePath>() {
+                        for (event_id, event_type) in paths.lock().unwrap().clone() {
+                            connection
+                                .send(&PathFollowingEvent {
+                                    event_id: event_id.unwrap_or(path.event_id),
+                                    event_type,
+                                })
+                                .unwrap();
+                        }
                     }
                     if packet.id == StopAllMotors::ID {
                         turning = 0.;
@@ -106,26 +127,24 @@ impl Robot {
                             200
                         };
                         image_id += 1;
-                        connection
-                            .send(&ImageChunk {
-                                image_id,
-                                image_encoding: ImageEncoding::RAW_GRAY,
-                                image_resolution: ImageResolution::VERIFICATION_SNAPSHOT,
-                                image_chunk_count: 1,
-                                data: vec![value; 256],
-                                ..Default::default()
-                            })
-                            .unwrap();
+                        // The client may already have disconnected: telemetry is then dropped.
+                        let _ = connection.send(&ImageChunk {
+                            image_id,
+                            image_encoding: ImageEncoding::RAW_GRAY,
+                            image_resolution: ImageResolution::VERIFICATION_SNAPSHOT,
+                            image_chunk_count: 1,
+                            data: vec![value; 256],
+                            ..Default::default()
+                        });
                     }
                     for _ in 0..states.load(Ordering::SeqCst) {
-                        connection
-                            .send(&RobotState {
-                                battery_voltage: 3.9,
-                                status: flags.load(Ordering::SeqCst),
-                                pose_angle_rad: heading,
-                                ..Default::default()
-                            })
-                            .unwrap();
+                        // The client may already have disconnected: telemetry is then dropped.
+                        let _ = connection.send(&RobotState {
+                            battery_voltage: 3.9,
+                            status: flags.load(Ordering::SeqCst),
+                            pose_angle_rad: heading,
+                            ..Default::default()
+                        });
                     }
                     last_state = Instant::now();
                 }
@@ -138,6 +157,7 @@ impl Robot {
             animations_end,
             stop,
             burst,
+            path_events,
             received,
             server: Some(server),
         }
