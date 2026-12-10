@@ -39,6 +39,34 @@ Synchronous movements have a bounded duration and stop on an error, a stale
 state, a pick up, a fall or a detected edge. The last reliable-window slot is
 reserved for `StopAllMotors`, and emergency stops flush and retry while the
 window is full. `Drop` attempts a stop and a disconnection, and the command-line tool handles Ctrl-C.
+`Client::go_to_pose` checks the pose (finite, within 1 m), the timeout and the
+robot state before sending the path, gives each path its own `event_id`, and
+succeeds only on the completion event of that path; an interruption stops the
+motors and returns an error.
+
+## Transport
+
+The `connection` module documentation details these policies:
+
+- Received packets wait in a queue bounded in packets and bytes. When it is
+  full, the oldest out-of-band packet is dropped; reliable packets stay
+  unacknowledged in the receive window, and the robot retransmits them.
+  Acknowledgements are applied even from frames whose packets are dropped.
+- Datagrams above 2048 bytes are rejected. Each role accepts only the frame
+  types and packet directions it should receive; other frames, `ResetAck`
+  included, are ignored entirely, acknowledgements too.
+- A successful send is committed and retransmitted until acknowledged; an error
+  means nothing was queued, so a retry cannot run a command twice.
+- Datagrams are read before retransmitting. The retransmission interval doubles
+  from 100 ms up to 1 s while nothing is acknowledged.
+- A client closes after 10 s without any valid datagram from the robot, which
+  answers pings every 500 ms and streams its state at about 30 Hz
+  (`Connection::set_peer_timeout`). A `Fin` or `Disconnect` during the
+  handshake fails `connect` at once.
+- A client serves one session. A server (`Connection::listen`) starts a new
+  session, with both windows reset, on a `Reset` while listening or closed,
+  from its peer once the session is active (a restart), or from another
+  address after the peer timeout.
 
 ## Robot behavior taken into account
 
