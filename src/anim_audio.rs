@@ -4,14 +4,26 @@ use crate::{
     anim::AnimClip,
     audio,
     audiokinetic::{Hierarchy, MediaStore, Node},
+    config,
     protocol::OutputAudio,
 };
 use rand::Rng;
 use std::{
     collections::{BTreeMap, BTreeSet, VecDeque},
     path::Path,
+    sync::Arc,
 };
 const RATE: f64 = 22320.;
+/// Sounds that one event, or all the events of one clip, may expand into (each voice has one or more).
+const MAX_SEGMENTS: usize = 4096;
+/// Objects, choices and actions that one event, or one clip, may visit.
+const MAX_WORK: usize = 65_536;
+/// Samples processed to render one clip, as a multiple of the longest track.
+const MAX_RENDER_PASSES: usize = 64;
+const MAX_CACHE_BYTES: usize = 32 << 20;
+const MAX_CACHE_ENTRIES: usize = 256;
+const MAX_DECODED_FILE_BYTES: u64 = 64 << 20;
+const MAX_KEYFRAME_GAIN: f64 = 100.;
 #[derive(Debug, Clone)]
 pub struct Segment {
     pub source_id: u32,
@@ -63,6 +75,53 @@ struct ContainerState {
 pub struct EventResolver {
     state: BTreeMap<u32, ContainerState>,
 }
+/// What is left of the expansion limits. Cycle detection alone does not stop a hierarchy that reaches the same
+/// objects by many paths.
+#[derive(Debug)]
+struct Budget {
+    work: usize,
+    segments: usize,
+    exhausted: bool,
+}
+impl Default for Budget {
+    fn default() -> Self {
+        Self {
+            work: MAX_WORK,
+            segments: MAX_SEGMENTS,
+            exhausted: false,
+        }
+    }
+}
+impl Budget {
+    fn charge(&mut self, work: usize, segments: usize, notes: &mut Vec<String>) -> bool {
+        if !self.exhausted {
+            match (
+                self.work.checked_sub(work),
+                self.segments.checked_sub(segments),
+            ) {
+                (Some(work), Some(segments)) => {
+                    self.work = work;
+                    self.segments = segments;
+                }
+                _ => {
+                    self.exhausted = true;
+                    notes.push("audio truncated: too many voices or segments".into());
+                }
+            }
+        }
+        !self.exhausted
+    }
+}
+/// A random value between the bounds; `low` if they do not make a range, and 0 if they are not finite.
+fn between(low: f64, high: f64, rng: &mut impl Rng) -> f64 {
+    if !low.is_finite() || !(high - low).is_finite() {
+        0.
+    } else if high > low {
+        rng.gen_range(low..=high)
+    } else {
+        low
+    }
+}
 impl EventResolver {
     pub fn reset(&mut self) {
         self.state.clear();
@@ -72,7 +131,7 @@ impl EventResolver {
             + node
                 .ranges
                 .get(&prop)
-                .map(|(lo, hi)| rng.gen_range(*lo..=hi.max(*lo)))
+                .map(|(lo, hi)| between(*lo, *hi, rng))
                 .unwrap_or(0.)
     }
     fn segment(h: &Hierarchy, sound: &Node, rng: &mut impl Rng) -> Segment {
@@ -116,14 +175,16 @@ impl EventResolver {
         if node.random_mode == 1 && state.remaining.is_empty() {
             state.remaining = items.iter().map(|i| i.0).collect();
         }
+        let remaining: BTreeSet<_> = state.remaining.iter().copied().collect();
+        let recent: BTreeSet<_> = state.history.iter().rev().take(avoid).copied().collect();
         let pool: Vec<_> = items
             .iter()
-            .filter(|(id, _)| node.random_mode != 1 || state.remaining.contains(id))
+            .filter(|(id, _)| node.random_mode != 1 || remaining.contains(id))
             .copied()
             .collect();
         let mut candidates: Vec<_> = pool
             .iter()
-            .filter(|(id, _)| !state.history.iter().rev().take(avoid).any(|old| old == id))
+            .filter(|(id, _)| !recent.contains(id))
             .copied()
             .collect();
         if candidates.is_empty() {
@@ -157,7 +218,11 @@ impl EventResolver {
         path: &[u32],
         rng: &mut impl Rng,
         notes: &mut Vec<String>,
+        budget: &mut Budget,
     ) -> Vec<Voice> {
+        if !budget.charge(1, 0, notes) {
+            return vec![];
+        }
         if path.len() > 8 || path.contains(&id) {
             notes.push(format!("container nesting too deep at {id}"));
             return vec![];
@@ -168,19 +233,25 @@ impl EventResolver {
         };
         let mut path = path.to_vec();
         path.push(id);
-        let targets = path
-            .iter()
-            .flat_map(|id| h.parents(*id).iter().map(|n| n.id).collect::<Vec<_>>())
-            .chain(path.iter().copied())
-            .collect();
+        let targets = |path: &[u32]| -> BTreeSet<u32> {
+            path.iter()
+                .flat_map(|id| h.parents(*id).into_iter().map(|n| n.id))
+                .chain(path.iter().copied())
+                .collect()
+        };
+        // Choosing a child of a random or sequence container looks at all of them.
+        let choices = n.children.len().max(n.playlist.len());
         match n.kind {
             2 => {
+                if !budget.charge(0, 1, notes) {
+                    return vec![];
+                }
                 let segment = Self::segment(h, n, rng);
                 let endless = segment.loops == 0;
                 vec![Voice {
                     start_ms: 0.,
                     segments: vec![segment],
-                    targets,
+                    targets: targets(&path),
                     gain: 1.,
                     endless,
                     looping_container: None,
@@ -188,9 +259,12 @@ impl EventResolver {
             }
             5 => {
                 if n.loop_count == 1 {
+                    if !budget.charge(choices, 0, notes) {
+                        return vec![];
+                    }
                     return self
                         .pick(n, rng)
-                        .map(|child| self.expand(h, child, &path, rng, notes))
+                        .map(|child| self.expand(h, child, &path, rng, notes, budget))
                         .unwrap_or_default();
                 }
                 let mut voices = vec![];
@@ -201,10 +275,13 @@ impl EventResolver {
                 };
                 let mut segments = vec![];
                 for _ in 0..loops {
+                    if !budget.charge(choices.max(1), 0, notes) {
+                        break;
+                    }
                     if let Some(child) = self.pick(n, rng) {
-                        let expanded = self.expand(h, child, &path, rng, notes);
-                        if let Some(v) = expanded.first() {
-                            segments.extend(v.segments.clone());
+                        let expanded = self.expand(h, child, &path, rng, notes, budget);
+                        if let Some(v) = expanded.into_iter().next() {
+                            segments.extend(v.segments);
                         }
                     }
                 }
@@ -212,7 +289,7 @@ impl EventResolver {
                     voices.push(Voice {
                         start_ms: 0.,
                         segments,
-                        targets,
+                        targets: targets(&path),
                         gain: 1.,
                         endless: n.loop_count == 0,
                         looping_container: (n.loop_count == 0).then_some(id),
@@ -225,31 +302,56 @@ impl EventResolver {
                 let children = n
                     .switches
                     .get(&n.default_switch)
-                    .cloned()
-                    .unwrap_or_else(|| n.children.iter().take(1).copied().collect());
-                children
-                    .into_iter()
-                    .flat_map(|child| self.expand(h, child, &path, rng, notes))
-                    .collect()
+                    .map(Vec::as_slice)
+                    .unwrap_or_else(|| &n.children[..n.children.len().min(1)]);
+                self.expand_all(h, children, &path, rng, notes, budget)
             }
-            9 => n
-                .children
-                .iter()
-                .flat_map(|child| self.expand(h, *child, &path, rng, notes))
-                .collect(),
+            9 => self.expand_all(h, &n.children, &path, rng, notes, budget),
             _ => {
                 notes.push(format!("object {id} type {} not played", n.kind));
                 vec![]
             }
         }
     }
+    /// Expand objects that play together, until the budget runs out.
+    fn expand_all(
+        &mut self,
+        h: &Hierarchy,
+        children: &[u32],
+        path: &[u32],
+        rng: &mut impl Rng,
+        notes: &mut Vec<String>,
+        budget: &mut Budget,
+    ) -> Vec<Voice> {
+        let mut voices = vec![];
+        for child in children {
+            voices.extend(self.expand(h, *child, path, rng, notes, budget));
+            if budget.exhausted {
+                break;
+            }
+        }
+        voices
+    }
+    /// The voices and commands of an event. Events that expand into too many are truncated, with a note.
     pub fn resolve(&mut self, h: &Hierarchy, event: u32, rng: &mut impl Rng) -> ResolvedEvent {
+        self.resolve_within(h, event, rng, &mut Budget::default())
+    }
+    fn resolve_within(
+        &mut self,
+        h: &Hierarchy,
+        event: u32,
+        rng: &mut impl Rng,
+        budget: &mut Budget,
+    ) -> ResolvedEvent {
         let mut out = ResolvedEvent::default();
         let Some(event) = h.objects.get(&event).filter(|n| n.kind == 4) else {
             out.notes.push("audio event not found".into());
             return out;
         };
         for id in &event.action_ids {
+            if !budget.charge(1, 0, &mut out.notes) {
+                break;
+            }
             let Some(action) = h.objects.get(id).filter(|n| n.kind == 3) else {
                 out.notes.push(format!("action {id} not found"));
                 continue;
@@ -257,7 +359,8 @@ impl EventResolver {
             let delay = Self::value(action, 0x0f, 0., rng).max(0.);
             match action.action_type {
                 4 => {
-                    let mut voices = self.expand(h, action.target_id, &[], rng, &mut out.notes);
+                    let mut voices =
+                        self.expand(h, action.target_id, &[], rng, &mut out.notes, budget);
                     for v in &mut voices {
                         let initial = v
                             .targets
@@ -271,18 +374,25 @@ impl EventResolver {
                     }
                     out.voices.extend(voices);
                 }
-                1 => out.stops.push(StopCommand {
-                    at_ms: delay,
-                    target_id: action.target_id,
-                    scope: action.scope,
-                    exceptions: action.exceptions.clone(),
-                    fade_ms: action.props.get(&0x10).copied().unwrap_or(30.),
-                }),
+                1 => {
+                    if !budget.charge(action.exceptions.len(), 0, &mut out.notes) {
+                        break;
+                    }
+                    out.stops.push(StopCommand {
+                        at_ms: delay,
+                        target_id: action.target_id,
+                        scope: action.scope,
+                        exceptions: action.exceptions.clone(),
+                        fade_ms: action.props.get(&0x10).copied().unwrap_or(30.),
+                    });
+                }
                 30 => {
-                    let value = action.seek_value as f64
-                        + rng.gen_range(
-                            action.seek_min as f64..=action.seek_max.max(action.seek_min) as f64,
-                        );
+                    let value = f64::from(action.seek_value)
+                        + between(action.seek_min.into(), action.seek_max.into(), rng);
+                    if !value.is_finite() {
+                        out.notes.push(format!("action {id} has an invalid seek"));
+                        continue;
+                    }
                     out.seeks.push(SeekCommand {
                         at_ms: delay,
                         target_id: action.target_id,
@@ -340,8 +450,9 @@ pub struct AnimAudioRenderer {
     pub resolver: EventResolver,
     pub max_samples: usize,
     pub decoder: Decoder,
-    cache: BTreeMap<u32, Vec<f32>>,
+    cache: BTreeMap<u32, Arc<[f32]>>,
     order: VecDeque<u32>,
+    cached_bytes: usize,
 }
 impl AnimAudioRenderer {
     pub fn with_decoder(store: MediaStore, decoder: Decoder) -> Self {
@@ -352,12 +463,13 @@ impl AnimAudioRenderer {
             decoder,
             cache: Default::default(),
             order: Default::default(),
+            cached_bytes: 0,
         }
     }
 
     pub fn from_audio_dir(path: impl AsRef<Path>, executable: &str) -> Result<Self> {
         let path = path.as_ref();
-        let hierarchy = Hierarchy::load(crate::config::files(path, "bnk")?)?;
+        let hierarchy = Hierarchy::load(config::files(path, "bnk")?)?;
         let store = MediaStore::new(path, hierarchy)?;
         let executable = executable.to_string();
         let decoder = Box::new(move |data: &[u8]| {
@@ -371,22 +483,16 @@ impl AnimAudioRenderer {
                     .arg(&dst)
                     .arg(&src),
                 None,
+                &dst,
+                MAX_DECODED_FILE_BYTES,
             )?;
-            if std::fs::metadata(&dst)?.len() > 64 << 20 {
-                return Err(Error::LengthOverflow);
-            }
-            audio::read_wav_pcm(&std::fs::read(dst)?, 60., 22320)
+            let wav = config::read_capped(dst, MAX_DECODED_FILE_BYTES as usize)?;
+            audio::read_wav_pcm(&wav, 60., 22320)
         });
-        Ok(Self {
-            store,
-            resolver: Default::default(),
-            max_samples: (60. * RATE) as usize,
-            decoder,
-            cache: BTreeMap::new(),
-            order: VecDeque::new(),
-        })
+        Ok(Self::with_decoder(store, decoder))
     }
-    fn source(&mut self, id: u32) -> Result<Vec<f32>> {
+    /// The decoded samples of a sound, from a cache bounded in bytes.
+    fn source(&mut self, id: u32) -> Result<Arc<[f32]>> {
         if let Some(v) = self.cache.get(&id) {
             return Ok(v.clone());
         }
@@ -395,37 +501,69 @@ impl AnimAudioRenderer {
         if samples.len() > self.max_samples {
             return Err(Error::LengthOverflow);
         }
-        self.cache.insert(id, samples.clone());
-        self.order.push_back(id);
-        if self.order.len() > 64 {
-            if let Some(id) = self.order.pop_front() {
-                self.cache.remove(&id);
+        if samples.iter().any(|s| !s.is_finite()) {
+            return Err(Error::Invalid("audio samples"));
+        }
+        let samples: Arc<[f32]> = samples.into();
+        let size = std::mem::size_of_val(&*samples);
+        if size <= MAX_CACHE_BYTES {
+            while self.cached_bytes + size > MAX_CACHE_BYTES
+                || self.order.len() >= MAX_CACHE_ENTRIES
+            {
+                let Some(old) = self.order.pop_front() else {
+                    break;
+                };
+                if let Some(old) = self.cache.remove(&old) {
+                    self.cached_bytes -= std::mem::size_of_val(&*old);
+                }
             }
+            self.cached_bytes += size;
+            self.cache.insert(id, samples.clone());
+            self.order.push_back(id);
         }
         Ok(samples)
     }
-    fn segment(&mut self, segment: &Segment) -> Result<Vec<f32>> {
+    fn segment(&mut self, segment: &Segment) -> Result<Arc<[f32]>> {
         if segment.plugin_id != 0 {
-            return Ok(vec![]);
+            return Ok(Vec::new().into());
         }
-        let mut samples = self.source(segment.source_id)?;
-        if segment.pitch_cents != 0. && !samples.is_empty() {
+        let parameters = [
+            segment.volume_db,
+            segment.pitch_cents,
+            segment.lpf,
+            segment.hpf,
+        ];
+        if parameters.iter().any(|v| !v.is_finite()) {
+            return Err(Error::Invalid("audio segment parameter"));
+        }
+        let gain = 10f64.powf(segment.volume_db / 20.) as f32;
+        if !gain.is_finite() {
+            return Err(Error::Invalid("audio volume"));
+        }
+        let source = self.source(segment.source_id)?;
+        if segment.pitch_cents == 0. && segment.lpf <= 0. && segment.hpf <= 0. && gain == 1. {
+            return Ok(source);
+        }
+        let mut samples;
+        if segment.pitch_cents != 0. && !source.is_empty() {
             let step = 2f64.powf(segment.pitch_cents / 1200.);
             if !step.is_finite() || step <= 0. {
                 return Err(Error::Invalid("audio pitch"));
             }
-            let len = ((samples.len().saturating_sub(1)) as f64 / step).ceil() as usize;
+            let len = ((source.len() - 1) as f64 / step).ceil() as usize;
             if len > self.max_samples {
                 return Err(Error::LengthOverflow);
             }
             samples = (0..len)
                 .map(|i| {
                     let at = i as f64 * step;
-                    let lo = (at as usize).min(samples.len() - 1);
-                    let hi = (lo + 1).min(samples.len() - 1);
-                    samples[lo] + (samples[hi] - samples[lo]) * (at - at.floor()) as f32
+                    let lo = (at as usize).min(source.len() - 1);
+                    let hi = (lo + 1).min(source.len() - 1);
+                    source[lo] + (source[hi] - source[lo]) * (at - at.floor()) as f32
                 })
                 .collect();
+        } else {
+            samples = source.to_vec();
         }
         for (amount, highpass) in [(segment.lpf, false), (segment.hpf, true)] {
             if amount <= 0. {
@@ -445,11 +583,10 @@ impl AnimAudioRenderer {
                 *value = if highpass { *value - acc } else { acc };
             }
         }
-        let gain = 10f64.powf(segment.volume_db / 20.) as f32;
         for x in &mut samples {
             *x *= gain;
         }
-        Ok(samples)
+        Ok(samples.into())
     }
     pub fn render(&mut self, clip: &AnimClip, rng: &mut impl Rng) -> Result<AudioTrack> {
         let mut track = AudioTrack::default();
@@ -460,6 +597,7 @@ impl AnimAudioRenderer {
             .map(|k| k.at().saturating_add(k.duration()))
             .max()
             .unwrap_or(0) as f64;
+        let mut budget = Budget::default();
         let mut frames: Vec<_> = clip
             .keyframes
             .iter()
@@ -489,11 +627,20 @@ impl AnimAudioRenderer {
                     continue;
                 }
             };
-            let mut resolved = self.resolver.resolve(&self.store.hierarchy, event, rng);
+            let volume = match config::number_or(&k.data, "volume", 1.) {
+                Ok(v) if (0. ..=MAX_KEYFRAME_GAIN).contains(&v) => v,
+                _ => {
+                    track.log.push("invalid audio volume".into());
+                    continue;
+                }
+            };
+            let mut resolved =
+                self.resolver
+                    .resolve_within(&self.store.hierarchy, event, rng, &mut budget);
             track.log.append(&mut resolved.notes);
             for mut v in resolved.voices {
                 v.start_ms += k.at() as f64;
-                v.gain *= k.data["volume"].as_f64().unwrap_or(1.);
+                v.gain *= volume;
                 voices.push(v);
             }
             for mut s in resolved.stops {
@@ -507,7 +654,12 @@ impl AnimAudioRenderer {
         }
         stops.sort_by(|a, b| a.at_ms.total_cmp(&b.at_ms));
         let mut mix = Vec::<f32>::new();
+        let mut samples_left = self.max_samples.saturating_mul(MAX_RENDER_PASSES);
         for v in voices {
+            if samples_left == 0 {
+                track.log.push("audio truncated: too much to mix".into());
+                break;
+            }
             let start = (v.start_ms * RATE / 1000.).round_ties_even() as usize;
             if start >= self.max_samples {
                 continue;
@@ -535,7 +687,8 @@ impl AnimAudioRenderer {
             let limit = cut
                 .map(|(at, fade)| at.saturating_sub(start).saturating_add(fade))
                 .unwrap_or(self.max_samples - start)
-                .min(self.max_samples - start);
+                .min(self.max_samples - start)
+                .min(samples_left);
             let offset = seeks
                 .iter()
                 .rfind(|s| {
@@ -550,10 +703,14 @@ impl AnimAudioRenderer {
             let mut round = 0;
             let mut segments = v.segments.clone();
             let mut empty_rounds = 0;
-            while samples.len() < limit && !failed {
+            while samples.len() < limit && !failed && samples_left > 0 {
                 if round > 0 {
                     if let Some(id) = v.looping_container {
                         let node = &self.store.hierarchy.objects[&id];
+                        let choices = node.children.len().max(node.playlist.len());
+                        if !budget.charge(choices, 0, &mut track.log) {
+                            break;
+                        }
                         if let Some(child) = self.resolver.pick(node, rng) {
                             let expanded = self.resolver.expand(
                                 &self.store.hierarchy,
@@ -561,10 +718,12 @@ impl AnimAudioRenderer {
                                 &[id],
                                 rng,
                                 &mut track.log,
+                                &mut budget,
                             );
                             segments = expanded
-                                .first()
-                                .map(|voice| voice.segments.clone())
+                                .into_iter()
+                                .next()
+                                .map(|voice| voice.segments)
                                 .unwrap_or_default();
                         }
                     }
@@ -582,6 +741,8 @@ impl AnimAudioRenderer {
                     if segment.is_empty() {
                         continue;
                     }
+                    // Processing a segment costs its whole length, even if little of it is heard.
+                    samples_left = samples_left.saturating_sub(segment.len());
                     let repeats = if seg.loops == 0 {
                         limit.div_ceil(segment.len()) as u32
                     } else {
@@ -605,7 +766,7 @@ impl AnimAudioRenderer {
                             break;
                         }
                     }
-                    if samples.len() == limit {
+                    if samples.len() == limit || samples_left == 0 {
                         break;
                     }
                 }
@@ -630,6 +791,7 @@ impl AnimAudioRenderer {
                     };
                 }
             }
+            samples_left = samples_left.saturating_sub(samples.len());
             mix.resize(mix.len().max(start + samples.len()), 0.);
             for (i, s) in samples.iter().enumerate() {
                 mix[start + i] += s;

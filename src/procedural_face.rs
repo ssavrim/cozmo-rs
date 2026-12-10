@@ -56,7 +56,7 @@ impl ProceduralFace {
         }
         let (s, c) = angle.to_radians().sin_cos();
         let (x, y) = ((x - cx) / sx, (y - cy) / sy);
-        Some((x * c - y * s, x * s + y * c))
+        Some((x * c - y * s, x * s + y * c)).filter(|(x, y)| x.is_finite() && y.is_finite())
     }
     fn eye(&self, x: f64, y: f64, offset: usize, side: f64) -> bool {
         let p = &self.params;
@@ -102,14 +102,19 @@ impl ProceduralFace {
             } else {
                 0.
             };
-            if yrot <= boundary + curve {
+            // A comparison that cannot be made (NaN) leaves the pixel dark.
+            if yrot.partial_cmp(&(boundary + curve)) != Some(std::cmp::Ordering::Greater) {
                 return false;
             }
         }
         true
     }
+    /// Render the face. The screen stays dark if a parameter is not finite.
     pub fn render(&self) -> [u8; 128 * 64] {
         let mut out = [0; 128 * 64];
+        if self.params.iter().any(|v| !v.is_finite()) {
+            return out;
+        }
         for y in 0..64 {
             for x in 0..128 {
                 let p = &self.params;

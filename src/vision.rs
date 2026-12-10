@@ -1,5 +1,5 @@
 //! Haar cascade detection, bounded latest-frame worker and motion observations.
-use crate::{Error, Result, audiokinetic::InfoNode, face_registry::FaceRegistry};
+use crate::{Error, Result, audiokinetic::InfoNode, config, face_registry::FaceRegistry};
 use image::{GrayImage, RgbImage, imageops::FilterType};
 use std::{
     path::Path,
@@ -7,6 +7,13 @@ use std::{
     thread::JoinHandle,
     time::Instant,
 };
+const MAX_CASCADE_BYTES: usize = 16 << 20;
+const MAX_STAGES: usize = 256;
+const MAX_FEATURES: usize = 100_000;
+const MAX_CLASSIFIERS: usize = 100_000;
+const MAX_NODES: usize = 64;
+/// Windows accepted in one image before the search stops: grouping them takes quadratic time.
+const MAX_WINDOWS: usize = 4096;
 #[derive(Debug, Clone)]
 struct Feature {
     rects: Vec<(usize, usize, usize, usize, f64)>,
@@ -28,11 +35,22 @@ pub struct FaceDetector {
     features: Vec<Feature>,
     stages: Vec<Stage>,
 }
+/// A number that stays finite in the single precision used by the detector.
+fn parse_number(text: &str) -> Result<f64> {
+    text.trim()
+        .parse()
+        .ok()
+        .filter(|n: &f64| (*n as f32).is_finite())
+        .ok_or(Error::Invalid("cascade number"))
+}
 fn numbers(node: &InfoNode) -> Result<Vec<f64>> {
-    node.text
-        .split_whitespace()
-        .map(|s| s.parse().map_err(|_| Error::Invalid("cascade number")))
-        .collect()
+    node.text.split_whitespace().map(parse_number).collect()
+}
+fn integer(n: f64) -> Result<i32> {
+    if n.fract() != 0. || n < f64::from(i32::MIN) || n > f64::from(i32::MAX) {
+        return Err(Error::Invalid("cascade integer"));
+    }
+    Ok(n as i32)
 }
 struct Integral {
     sum: Vec<f64>,
@@ -68,8 +86,11 @@ impl Integral {
     }
 }
 impl FaceDetector {
+    /// Load an OpenCV Haar cascade. Its numbers must be finite, and it needs at least one stage and
+    /// classifier: an empty cascade would accept every window.
     pub fn load(path: impl AsRef<Path>) -> Result<Self> {
-        let xml = InfoNode::parse(&std::fs::read_to_string(path)?)?;
+        let bytes = config::read_capped(path, MAX_CASCADE_BYTES)?;
+        let xml = InfoNode::parse(config::utf8(&bytes)?)?;
         let cascade = *xml
             .descendants("cascade")
             .first()
@@ -88,23 +109,34 @@ impl FaceDetector {
             return Err(Error::Invalid("cascade window"));
         }
         let mut features = vec![];
-        for f in &cascade
+        let feature_nodes = &cascade
             .child("features")
             .ok_or(Error::Invalid("cascade features"))?
-            .children
-        {
+            .children;
+        if feature_nodes.is_empty() || feature_nodes.len() > MAX_FEATURES {
+            return Err(Error::Invalid("cascade feature count"));
+        }
+        for f in feature_nodes {
             if f.child("tilted").is_some_and(|n| n.text != "0") {
                 return Err(Error::Invalid("tilted Haar features"));
             }
             let mut rects = vec![];
-            for r in &f
+            let rect_nodes = &f
                 .child("rects")
                 .ok_or(Error::Invalid("Haar rectangles"))?
-                .children
-            {
+                .children;
+            // OpenCV features have two or three rectangles.
+            if rect_nodes.is_empty() || rect_nodes.len() > 3 {
+                return Err(Error::Invalid("Haar rectangle count"));
+            }
+            for r in rect_nodes {
                 let n = numbers(r)?;
                 if n.len() != 5
-                    || n[..4].iter().any(|v| *v < 0.)
+                    || n[..4].iter().any(|v| v.fract() != 0.)
+                    || n[0] < 0.
+                    || n[1] < 0.
+                    || n[2] < 1.
+                    || n[3] < 1.
                     || n[0] + n[2] > width as f64
                     || n[1] + n[3] > height as f64
                 {
@@ -121,23 +153,30 @@ impl FaceDetector {
             features.push(Feature { rects });
         }
         let mut stages = vec![];
-        for s in &cascade
+        let stage_nodes = &cascade
             .child("stages")
             .ok_or(Error::Invalid("cascade stages"))?
-            .children
-        {
-            let threshold = s
-                .child("stageThreshold")
-                .ok_or(Error::Invalid("stage threshold"))?
-                .text
-                .parse()
-                .map_err(|_| Error::Invalid("stage threshold"))?;
+            .children;
+        if stage_nodes.is_empty() || stage_nodes.len() > MAX_STAGES {
+            return Err(Error::Invalid("cascade stage count"));
+        }
+        let mut classifier_count = 0;
+        for s in stage_nodes {
+            let threshold = parse_number(
+                &s.child("stageThreshold")
+                    .ok_or(Error::Invalid("stage threshold"))?
+                    .text,
+            )?;
             let mut classifiers = vec![];
-            for weak in &s
+            let weak_nodes = &s
                 .child("weakClassifiers")
                 .ok_or(Error::Invalid("weak classifiers"))?
-                .children
-            {
+                .children;
+            classifier_count += weak_nodes.len();
+            if weak_nodes.is_empty() || classifier_count > MAX_CLASSIFIERS {
+                return Err(Error::Invalid("cascade classifier count"));
+            }
+            for weak in weak_nodes {
                 let n = numbers(
                     weak.child("internalNodes")
                         .ok_or(Error::Invalid("internal nodes"))?,
@@ -146,13 +185,20 @@ impl FaceDetector {
                     weak.child("leafValues")
                         .ok_or(Error::Invalid("Haar leaves"))?,
                 )?;
-                if n.len() % 4 != 0 {
+                if n.is_empty() || n.len() % 4 != 0 || n.len() / 4 > MAX_NODES || leaves.is_empty()
+                {
                     return Err(Error::Invalid("Haar node size"));
                 }
                 let nodes = n
                     .chunks_exact(4)
-                    .map(|n| (n[0] as i32, n[1] as i32, n[2] as usize, n[3]))
-                    .collect();
+                    .map(|n| {
+                        let feature = usize::try_from(integer(n[2])?)
+                            .ok()
+                            .filter(|i| *i < features.len())
+                            .ok_or(Error::Invalid("Haar feature index"))?;
+                        Ok((integer(n[0])?, integer(n[1])?, feature, n[3]))
+                    })
+                    .collect::<Result<_>>()?;
                 classifiers.push(Weak { nodes, leaves });
             }
             stages.push(Stage {
@@ -204,7 +250,7 @@ impl FaceDetector {
                         *right
                     };
                     if child <= 0 {
-                        leaf = weak.leaves.get((-child) as usize);
+                        leaf = weak.leaves.get(child.unsigned_abs() as usize);
                         break;
                     }
                     index = child as usize;
@@ -226,7 +272,7 @@ impl FaceDetector {
         self.detect_with(image, 1.12, 5, 24)
     }
     /// Search the image as OpenCV does: scales `scale_factor` apart, faces of `min_size` pixels or more, and
-    /// groups of more than `min_neighbors` windows (every window with 0).
+    /// groups of more than `min_neighbors` windows (every window with 0). The search stops after 4096 windows.
     pub fn detect_with(
         &self,
         image: &GrayImage,
@@ -239,7 +285,7 @@ impl FaceDetector {
         if !scale_factor.is_finite() || scale_factor <= 1. {
             return found;
         }
-        loop {
+        'scales: loop {
             let (w, h) = (
                 (image.width() as f64 / factor).round_ties_even() as u32,
                 (image.height() as f64 / factor).round_ties_even() as u32,
@@ -275,6 +321,9 @@ impl FaceDetector {
                             window[0].min(image.width().saturating_sub(left)),
                             window[1].min(image.height().saturating_sub(top)),
                         ]);
+                        if found.len() >= MAX_WINDOWS {
+                            break 'scales;
+                        }
                     } else if stage == 0 {
                         // Nothing at all here: skip the next window too.
                         x += step as u32;
@@ -514,5 +563,23 @@ impl FaceVision {
 impl Drop for FaceVision {
     fn drop(&mut self) {
         self.close();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn detection_output_is_capped() {
+        // A cascade that accepts every window with some contrast.
+        let detector = FaceDetector {
+            width: 20,
+            height: 20,
+            features: vec![],
+            stages: vec![],
+        };
+        let image = GrayImage::from_fn(640, 480, |x, y| image::Luma([((x + y) % 2) as u8 * 255]));
+        assert_eq!(detector.detect_with(&image, 1.12, 0, 24).len(), MAX_WINDOWS);
     }
 }

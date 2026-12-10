@@ -1,8 +1,43 @@
 //! Resource JSON with line comments, deterministic traversal and explicit errors.
 use crate::{Error, Result};
 use serde_json::Value;
-use std::path::{Path, PathBuf};
+use std::{
+    fs::File,
+    io::Read,
+    path::{Path, PathBuf},
+};
+
+pub(crate) const MAX_JSON_BYTES: usize = 16 << 20;
+
+pub(crate) fn read_capped(path: impl AsRef<Path>, limit: usize) -> Result<Vec<u8>> {
+    let file = File::open(path)?;
+    let metadata = file.metadata()?;
+    if !metadata.is_file() {
+        return Err(Error::Invalid("resource file"));
+    }
+    if metadata.len() > limit as u64 {
+        return Err(Error::LengthOverflow);
+    }
+    read_capped_from(file, limit)
+}
+
+pub(crate) fn read_capped_from(reader: impl Read, limit: usize) -> Result<Vec<u8>> {
+    let mut bytes = Vec::new();
+    reader.take(limit as u64 + 1).read_to_end(&mut bytes)?;
+    if bytes.len() > limit {
+        return Err(Error::LengthOverflow);
+    }
+    Ok(bytes)
+}
+
+pub(crate) fn utf8(bytes: &[u8]) -> Result<&str> {
+    std::str::from_utf8(bytes).map_err(|_| Error::Invalid("resource UTF-8"))
+}
+
 pub fn parse(text: &str) -> Result<Value> {
+    if text.len() > MAX_JSON_BYTES {
+        return Err(Error::LengthOverflow);
+    }
     let mut clean = String::new();
     let (mut quoted, mut escaped, mut comment) = (false, false, false);
     let mut chars = text.chars().peekable();
@@ -31,24 +66,25 @@ pub fn parse(text: &str) -> Result<Value> {
     Ok(serde_json::from_str(&clean)?)
 }
 pub fn load(path: impl AsRef<Path>) -> Result<Value> {
-    parse(&std::fs::read_to_string(path)?)
+    parse(utf8(&read_capped(path, MAX_JSON_BYTES)?)?)
 }
 pub fn files(root: impl AsRef<Path>, extension: &str) -> Result<Vec<PathBuf>> {
-    fn visit(path: &Path, extension: &str, out: &mut Vec<PathBuf>) -> Result<()> {
+    let mut pending = vec![root.as_ref().to_path_buf()];
+    let mut remaining = 100_000usize;
+    let mut out = Vec::new();
+    while let Some(path) = pending.pop() {
         if path.is_symlink() {
-            return Ok(());
+            continue;
         }
         if path.is_dir() {
-            for entry in std::fs::read_dir(path)? {
-                visit(&entry?.path(), extension, out)?;
+            for entry in std::fs::read_dir(&path)? {
+                remaining = remaining.checked_sub(1).ok_or(Error::LengthOverflow)?;
+                pending.push(entry?.path());
             }
         } else if path.extension().is_some_and(|e| e == extension) {
-            out.push(path.to_path_buf());
+            out.push(path);
         }
-        Ok(())
     }
-    let mut out = Vec::new();
-    visit(root.as_ref(), extension, &mut out)?;
     out.sort();
     Ok(out)
 }
@@ -62,9 +98,18 @@ pub fn find(root: impl AsRef<Path>, name: &str) -> Result<Option<PathBuf>> {
         .find(|p| p.file_name().is_some_and(|n| n == name)))
 }
 pub fn number(v: &Value, key: &str) -> Result<f64> {
-    v[key]
-        .as_f64()
-        .ok_or_else(|| Error::Detail(format!("missing number {key}")))
+    finite_number(&v[key]).ok_or_else(|| Error::Detail(format!("invalid number {key}")))
+}
+pub(crate) fn number_or(v: &Value, key: &str, default: f64) -> Result<f64> {
+    match v.get(key) {
+        None => Ok(default),
+        Some(value) => {
+            finite_number(value).ok_or_else(|| Error::Detail(format!("invalid number {key}")))
+        }
+    }
+}
+pub(crate) fn finite_number(v: &Value) -> Option<f64> {
+    v.as_f64().filter(|value| value.is_finite())
 }
 pub fn string<'a>(v: &'a Value, key: &str) -> Result<&'a str> {
     v[key]

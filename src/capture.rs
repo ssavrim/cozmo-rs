@@ -122,9 +122,16 @@ pub fn replay(connection: &mut Connection, frames: &[CapturedFrame], timed: bool
     Ok(count)
 }
 
+const MAX_CAPTURE_BYTES: u64 = 256 << 20;
+
 /// Capture UDP traffic with a separately installed tcpdump, without a shell.
 pub fn capture_live(interface: &str, seconds: f64, executable: &str) -> Result<Vec<u8>> {
-    if interface.is_empty() || !seconds.is_finite() || seconds <= 0. || seconds > 3600. {
+    if interface.is_empty()
+        || interface.starts_with('-')
+        || !seconds.is_finite()
+        || seconds <= 0.
+        || seconds > 3600.
+    {
         return Err(Error::Invalid("capture arguments"));
     }
     let tmp = crate::audio::TempDir::new()?;
@@ -138,7 +145,13 @@ pub fn capture_live(interface: &str, seconds: f64, executable: &str) -> Result<V
         .spawn()?;
     let start = Instant::now();
     loop {
-        if let Some(status) = child.try_wait()? {
+        let status = child.try_wait()?;
+        if crate::audio::exceeds(&path, MAX_CAPTURE_BYTES) {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(Error::LengthOverflow);
+        }
+        if let Some(status) = status {
             if !status.success() {
                 return Err(Error::Detail(format!("tcpdump failed: {status}")));
             }
@@ -151,8 +164,5 @@ pub fn capture_live(interface: &str, seconds: f64, executable: &str) -> Result<V
         }
         std::thread::sleep(Duration::from_millis(20));
     }
-    if std::fs::metadata(&path)?.len() > 256 << 20 {
-        return Err(Error::LengthOverflow);
-    }
-    Ok(std::fs::read(path)?)
+    crate::config::read_capped(path, MAX_CAPTURE_BYTES as usize)
 }
