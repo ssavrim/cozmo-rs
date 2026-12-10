@@ -73,8 +73,11 @@ fn mcp_stdio_reports_oversized_lines_and_resumes_at_the_next_request() {
 
 #[test]
 fn invalid_options_and_unconfirmed_commands_fail_before_contacting_the_robot() {
-    // Keep connection-bearing commands on loopback even if validation regresses.
-    let address = "127.0.0.1:41000";
+    // A stand-in robot that records whether any command tried to contact it.
+    let robot = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+    robot.set_nonblocking(true).unwrap();
+    let address = robot.local_addr().unwrap().to_string();
+    let address = address.as_str();
 
     let reject = |args: &[&str], expected: &str| {
         let output = Command::new(env!("CARGO_BIN_EXE_cozmo"))
@@ -151,6 +154,13 @@ fn invalid_options_and_unconfirmed_commands_fail_before_contacting_the_robot() {
     reject(
         &["firmware", "update", "file.safe", "--address", address],
         "firmware update requires --yes",
+    );
+
+    let received = robot.recv_from(&mut [0; 2048]);
+    assert_eq!(
+        received.unwrap_err().kind(),
+        std::io::ErrorKind::WouldBlock,
+        "a rejected command contacted the robot"
     );
 }
 #[test]

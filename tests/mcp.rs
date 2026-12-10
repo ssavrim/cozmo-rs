@@ -328,7 +328,7 @@ fn wheel_animation_stops_as_the_robot_approaches_a_known_edge() {
     use cozmo::connection::Connection;
 
     // This peer lets the test change the reported pose when the first body frame arrives.
-    let mut peer = Connection::listen("127.0.0.1:41001").unwrap();
+    let mut peer = Connection::listen("127.0.0.1:0").unwrap();
     let address = peer.local_addr().unwrap();
     let simulated = thread::spawn(move || {
         let start = Instant::now();
