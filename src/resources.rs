@@ -109,6 +109,10 @@ pub fn load_manifest(root: impl AsRef<Path>) -> Result<Option<ResourceManifest>>
     }
     Ok(Some(manifest))
 }
+/// Lowercase hexadecimal form of a digest.
+pub(crate) fn hex(digest: &[u8]) -> String {
+    digest.iter().map(|b| format!("{b:02x}")).collect()
+}
 pub fn sha256_file(path: impl AsRef<Path>) -> Result<String> {
     let mut f = File::open(path)?;
     let mut h = Sha256::new();
@@ -120,7 +124,7 @@ pub fn sha256_file(path: impl AsRef<Path>) -> Result<String> {
         }
         h.update(&b[..n]);
     }
-    Ok(format!("{:x}", h.finalize()))
+    Ok(hex(&h.finalize()))
 }
 fn all_files(root: &Path, out: &mut Vec<PathBuf>) -> Result<()> {
     if !root.exists() {
@@ -156,7 +160,7 @@ pub fn tree_sha256(root: impl AsRef<Path>) -> Result<String> {
         h.update(sha256_file(file)?.as_bytes());
         h.update(b"\n");
     }
-    Ok(format!("{:x}", h.finalize()))
+    Ok(hex(&h.finalize()))
 }
 pub fn counts(root: impl AsRef<Path>) -> Result<BTreeMap<String, usize>> {
     let root = root.as_ref();
@@ -416,7 +420,7 @@ fn embedded_certificate<R: Read + Seek>(z: &mut ZipArchive<R>) -> Result<Option<
     for name in names {
         let data = member(z, &name, 16 << 20)?;
         if let Some(cert) = signer_certificates(&data).unwrap_or_default().first() {
-            return Ok(Some(format!("{:x}", Sha256::digest(cert))));
+            return Ok(Some(hex(&Sha256::digest(cert))));
         }
     }
     Ok(None)
@@ -647,6 +651,15 @@ pub fn prepare(source: impl AsRef<Path>, options: &PrepareOptions) -> Result<Res
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn digests_are_written_as_lowercase_hexadecimal() {
+        // SHA-256 of "abc" (FIPS 180-2), which has bytes below 0x10.
+        assert_eq!(
+            hex(&Sha256::digest(b"abc")),
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
+    }
 
     #[test]
     fn entry_and_total_sizes_are_bounded() {
