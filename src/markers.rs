@@ -79,7 +79,7 @@ impl MarkerLibrary {
         Ok(())
     }
     pub fn extract(engine: &[u8], check_hash: bool) -> Result<Self> {
-        if check_hash && format!("{:x}", Sha256::digest(engine)) != ENGINE_SHA {
+        if check_hash && crate::resources::hex(&Sha256::digest(engine)) != ENGINE_SHA {
             return Err(Error::Invalid("reference engine checksum"));
         }
         if engine.len() < 52 || &engine[..6] != b"\x7fELF\x01\x01" {
