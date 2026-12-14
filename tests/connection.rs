@@ -665,7 +665,7 @@ fn wrong_direction_frames_are_neither_delivered_nor_acknowledged() {
 }
 
 #[test]
-fn retransmission_backs_off_and_a_silent_robot_closes_the_connection() {
+fn retransmission_runs_at_30_hz_and_a_silent_robot_closes_the_connection() {
     let (socket, _peer, mut connection) = connect_raw();
     connection.set_peer_timeout(None);
     connection.send(&SetRobotVolume { level: 9 }).unwrap();
@@ -678,13 +678,13 @@ fn retransmission_backs_off_and_a_silent_robot_closes_the_connection() {
                 .is_none()
         );
     }
-    // The first transmission, then retransmissions at about 0.1, 0.3 and 0.7 s; a fixed
-    // 100 ms interval would send about ten.
+    // The first transmission, a retransmission at 100 ms, then one every 1/30 s: about
+    // 28 in the first second (a fixed 100 ms interval would send about ten).
     let transmissions = drain(&socket, Duration::from_millis(50))
         .iter()
         .filter(|frame| frame.packets.iter().any(|p| p.id == SetRobotVolume::ID))
         .count();
-    assert!((2..=5).contains(&transmissions), "{transmissions}");
+    assert!((15..=32).contains(&transmissions), "{transmissions}");
     // The robot has been silent for over a second.
     connection.set_peer_timeout(Some(Duration::from_millis(300)));
     let packet = connection

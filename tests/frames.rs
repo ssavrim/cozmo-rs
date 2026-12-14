@@ -158,6 +158,50 @@ fn large_frames_from_the_robot_are_decoded() {
     }
     // First and last sequence numbers of the two packets, and the acknowledgement.
     bytes[8..14].copy_from_slice(&[1, 0, 2, 0, 1, 0]);
-    assert!(bytes.len() > cozmo::frame::MAX_FRAME_SIZE);
+    assert!(bytes.len() > cozmo::frame::MAX_ENGINE_FRAME_SIZE);
     assert_eq!(Frame::from_bytes(&bytes).unwrap().packets.len(), 2);
+}
+
+#[test]
+fn frame_size_limits() {
+    use cozmo::frame::*;
+    assert_eq!(MAX_ENGINE_FRAME_SIZE, 1051);
+    assert_eq!(MAX_ENGINE_FRAME_PAYLOAD_SIZE, 1037);
+    assert_eq!(
+        MAX_ENGINE_FRAME_PAYLOAD_SIZE,
+        MAX_ENGINE_FRAME_SIZE - HEADER_SIZE
+    );
+    assert_eq!(MAX_FRAME_SIZE, MAX_ENGINE_FRAME_SIZE);
+    assert_eq!(MAX_PAYLOAD_SIZE, MAX_ENGINE_FRAME_PAYLOAD_SIZE);
+    assert_eq!(MAX_RECEIVED_FRAME_SIZE, 2048);
+    const { assert!(MAX_RECEIVED_FRAME_SIZE >= 1414) };
+}
+
+#[test]
+fn outbound_cap_rejects_what_a_1414_byte_robot_frame_may_carry() {
+    // 14-byte header + 3-byte packet header + ID byte + 1396 payload bytes = 1414.
+    let mut bytes = captured_frame()[..14].to_vec();
+    bytes[7] = FrameType::Robot as u8;
+    bytes[8..14].copy_from_slice(&[1, 0, 1, 0, 1, 0]);
+    bytes.push(PacketType::Command as u8);
+    bytes.extend_from_slice(&1397u16.to_le_bytes());
+    bytes.push(0xff);
+    bytes.extend_from_slice(&[0; 1396]);
+    assert_eq!(bytes.len(), 1414);
+    let frame = Frame::from_bytes(&bytes).unwrap();
+    assert_eq!(frame.packets.len(), 1);
+    // The same frame is above the outbound engine limit.
+    assert!(matches!(frame.to_bytes(), Err(Error::LengthOverflow)));
+    // The limit itself is accepted: 14 + 4 + 1033 = 1051.
+    let at_limit = Frame {
+        kind: FrameType::Engine,
+        first_seq: 0,
+        seq: 0,
+        ack: OOB_SEQ,
+        packets: vec![Packet::new(PacketType::Command, Some(0xff), vec![0; 1033]).unwrap()],
+    };
+    assert_eq!(at_limit.to_bytes().unwrap().len(), 1051);
+    let mut over = at_limit.clone();
+    over.packets[0].payload.push(0);
+    assert!(matches!(over.to_bytes(), Err(Error::LengthOverflow)));
 }

@@ -33,7 +33,11 @@ Changes since commit `7927fd1`.
   `MAX_PATH_TIMEOUT`.
 - `Connection::queued`, `dropped`, `session` and `set_peer_timeout`, and the
   constants `connection::MAX_INCOMING_PACKETS`, `MAX_INCOMING_BYTES`,
-  `MAX_RETRY_INTERVAL` and `DEFAULT_PEER_TIMEOUT`.
+  `ACK_TIMEOUT`, `RETRANSMIT_INTERVAL` and `DEFAULT_PEER_TIMEOUT`. The
+  retransmission policy is a 100 ms first timeout from the oldest unacknowledged
+  packet, then a batch every 1/30 s, instead of an exponential backoff.
+- `frame::MAX_ENGINE_FRAME_SIZE` and `MAX_ENGINE_FRAME_PAYLOAD_SIZE`;
+  `MAX_FRAME_SIZE` and `MAX_PAYLOAD_SIZE` are aliases.
 - `FaceRegistry::list`, `remove` and `enroll_keeping_image`, `FaceEntry`,
   `face_registry::IDENTIFY_THRESHOLD` and `MAX_SAMPLES`.
 - `resources::MAX_ENTRY_BYTES` and `MAX_ARCHIVE_ENTRIES`.

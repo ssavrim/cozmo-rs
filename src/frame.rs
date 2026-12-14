@@ -9,10 +9,22 @@ use crate::{
 
 pub const FRAME_ID: &[u8; 7] = b"COZ\x03RE\x01";
 pub const HEADER_SIZE: usize = 14;
-pub const MAX_FRAME_SIZE: usize = 1051;
-/// Largest frame accepted: the robot sends camera images in frames above [`MAX_FRAME_SIZE`].
+/// Largest frame the engine (this library, as a client) sends: 1051 bytes.
+/// [`Frame::to_bytes`] rejects larger frames. A server conservatively applies the
+/// same limit to the `Robot` frames it emits.
+pub const MAX_ENGINE_FRAME_SIZE: usize = 1051;
+/// Largest total packet payload of an outbound engine frame: the engine frame limit
+/// minus the [`HEADER_SIZE`]-byte header (1037 bytes).
+pub const MAX_ENGINE_FRAME_PAYLOAD_SIZE: usize = MAX_ENGINE_FRAME_SIZE - HEADER_SIZE;
+/// Alias of [`MAX_ENGINE_FRAME_SIZE`]; it limits outbound frames only.
+pub const MAX_FRAME_SIZE: usize = MAX_ENGINE_FRAME_SIZE;
+/// Alias of [`MAX_ENGINE_FRAME_PAYLOAD_SIZE`]; it limits outbound frames only.
+pub const MAX_PAYLOAD_SIZE: usize = MAX_ENGINE_FRAME_PAYLOAD_SIZE;
+/// Largest datagram accepted (the receive buffer holds one byte more, to detect
+/// oversized datagrams). It is distinct from
+/// the outbound engine limit: the robot sends frames larger than 1051 bytes (camera
+/// images; 1414 bytes have been observed), so it must stay at least 1414.
 pub const MAX_RECEIVED_FRAME_SIZE: usize = 2048;
-pub const MAX_PAYLOAD_SIZE: usize = MAX_FRAME_SIZE - HEADER_SIZE;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u8)]
@@ -107,7 +119,7 @@ impl Frame {
                 }
             }
         }
-        if out.len() > MAX_FRAME_SIZE {
+        if out.len() > MAX_ENGINE_FRAME_SIZE {
             return Err(Error::LengthOverflow);
         }
         Ok(out)

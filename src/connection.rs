@@ -22,9 +22,21 @@
 //!   even if its first transmission failed. An error means the packet was not queued
 //!   and will never be sent, so retrying after an error cannot run a command twice.
 //! - **Retransmission.** Incoming datagrams are read before unacknowledged packets
-//!   are re-sent. The retransmission interval starts at 100 ms, doubles after each
-//!   round without progress up to [`MAX_RETRY_INTERVAL`], and resets when an
-//!   acknowledgement makes progress.
+//!   are re-sent. The first retransmission is due [`ACK_TIMEOUT`] (100 ms) after the
+//!   oldest unacknowledged packet was sequenced; sequencing more packets, a
+//!   `StopAllMotors` included, never moves that deadline. Each expiry re-sends the
+//!   whole send window, oldest first, in one batch, then the next batch is due
+//!   [`RETRANSMIT_INTERVAL`] (1/30 s) after the actual firing time, so a stalled loop
+//!   sends one batch, not a burst. A partial acknowledgement moves the deadline to the
+//!   later of the previous deadline and the new oldest packet's sequencing time plus
+//!   [`ACK_TIMEOUT`];
+//!   an empty window cancels the timer. Sending is never paced: a stop goes out at
+//!   once, and the last window slot stays reserved for it. Waits in `poll`, `flush`
+//!   and `connect` end at the deadline.
+//! - **Frame sizes.** Outbound frames are limited to
+//!   [`MAX_ENGINE_FRAME_SIZE`](crate::frame::MAX_ENGINE_FRAME_SIZE) (1051 bytes, 1037
+//!   of payload). Received datagrams may reach [`MAX_RECEIVED_FRAME_SIZE`] (2048
+//!   bytes) because the robot has been seen sending frames of 1414 bytes.
 //! - **Dead peer.** A client closes the connection when nothing valid has been
 //!   received from the robot for the peer timeout ([`DEFAULT_PEER_TIMEOUT`], see
 //!   [`Connection::set_peer_timeout`]). A live robot answers the pings sent every
@@ -50,9 +62,14 @@ use std::{
 };
 
 pub const ROBOT_ADDR: &str = "172.31.1.1:5551";
-const RETRY_INTERVAL: Duration = Duration::from_millis(100);
-/// Upper bound of the retransmission interval after repeated losses.
-pub const MAX_RETRY_INTERVAL: Duration = Duration::from_secs(1);
+/// Resend interval of the client's `Reset` during the handshake.
+const HANDSHAKE_INTERVAL: Duration = Duration::from_millis(100);
+/// Wait for an acknowledgement, counted from the sequencing of the oldest
+/// unacknowledged reliable packet, before the first retransmission.
+pub const ACK_TIMEOUT: Duration = Duration::from_millis(100);
+/// Interval between the retransmission batches that follow the first one: 1/30 s
+/// (33.333333 ms, truncated to whole nanoseconds).
+pub const RETRANSMIT_INTERVAL: Duration = Duration::from_nanos(1_000_000_000 / 30);
 const PING_INTERVAL: Duration = Duration::from_millis(500);
 const POLL_INTERVAL: Duration = Duration::from_millis(10);
 /// Most packets waiting to be returned by [`Connection::poll`].
@@ -90,8 +107,12 @@ pub struct Connection {
     incoming_oob: usize,
     incoming_oob_bytes: usize,
     dropped: u64,
-    last_retry: Instant,
-    retry_interval: Duration,
+    /// When the `Reset` of the client handshake was last sent (resent every
+    /// [`HANDSHAKE_INTERVAL`]); unrelated to the retransmission deadline.
+    last_handshake: Instant,
+    /// Sequencing times of the send window and the retransmission deadline.
+    retransmit: RetransmitTimer,
+    /// A server resends its `Connect` at once (repeated `Reset` during the handshake).
     retransmit_now: bool,
     last_ping: Instant,
     last_received: Instant,
@@ -127,7 +148,7 @@ impl Connection {
             .ok_or(Error::Invalid("timeout"))?;
         let mut conn = Self::new(socket, Some(peer), false, State::Connecting)?;
         conn.send_frame(&Frame::reset())?;
-        conn.last_retry = Instant::now();
+        conn.last_handshake = Instant::now();
         while conn.state != State::Connected {
             if conn.state == State::Closed {
                 return Err(Error::Disconnected);
@@ -171,8 +192,8 @@ impl Connection {
             incoming_oob: 0,
             incoming_oob_bytes: 0,
             dropped: 0,
-            last_retry: now,
-            retry_interval: RETRY_INTERVAL,
+            last_handshake: now,
+            retransmit: RetransmitTimer::default(),
             retransmit_now: false,
             last_ping: now,
             last_received: now,
@@ -239,12 +260,7 @@ impl Connection {
             }
             // Validate size before reserving a sequence number.
             self.packet_frame(0, 0, vec![packet.clone()]).to_bytes()?;
-            let was_empty = self.send_window.is_empty();
-            let seq = self.send_window.push(packet.clone())?;
-            if was_empty {
-                self.last_retry = Instant::now();
-                self.retry_interval = RETRY_INTERVAL;
-            }
+            let seq = self.push_reliable(packet.clone())?;
             // The packet is committed from here: a failed first transmission is a lost
             // datagram that retransmission repairs. Reporting it would invite a caller
             // retry, and the robot would then run the command twice.
@@ -283,10 +299,11 @@ impl Connection {
     }
     fn tick(&mut self) -> Result<()> {
         let now = Instant::now();
-        if self.state == State::Connecting && now.duration_since(self.last_retry) >= RETRY_INTERVAL
+        if self.state == State::Connecting
+            && now.duration_since(self.last_handshake) >= HANDSHAKE_INTERVAL
         {
             self.send_frame(&Frame::reset())?;
-            self.last_retry = now;
+            self.last_handshake = now;
         }
         if self.state != State::Connected {
             return Ok(());
@@ -303,16 +320,22 @@ impl Connection {
         }
         if self.send_window.is_empty() {
             self.retransmit_now = false;
-        } else if self.retransmit_now || now.duration_since(self.last_retry) >= self.retry_interval
-        {
-            for (seq, packet) in self.send_window.iter() {
-                self.send_packets(seq, seq, vec![packet.clone()])?;
+            self.retransmit.clear();
+        } else {
+            let immediate = std::mem::take(&mut self.retransmit_now);
+            // The next deadline is armed before sending, so a send error in the middle
+            // of the batch does not fire the batch again on the next tick.
+            let due = if immediate {
+                self.retransmit.restart(now);
+                true
+            } else {
+                self.retransmit.fire_if_due(now)
+            };
+            if due {
+                for (seq, packet) in self.send_window.iter() {
+                    self.send_packets(seq, seq, vec![packet.clone()])?;
+                }
             }
-            self.last_retry = now;
-            if !self.retransmit_now {
-                self.retry_interval = (self.retry_interval * 2).min(MAX_RETRY_INTERVAL);
-            }
-            self.retransmit_now = false;
         }
         if !self.server && now.duration_since(self.last_ping) >= PING_INTERVAL {
             let ping = protocol::Ping {
@@ -352,12 +375,14 @@ impl Connection {
             if now >= deadline {
                 return Ok(None);
             }
-            std::thread::sleep(deadline.saturating_duration_since(now).min(POLL_INTERVAL));
+            let wait = deadline.saturating_duration_since(now).min(POLL_INTERVAL);
+            std::thread::sleep(self.retransmit.cap_wait(wait, now));
         }
     }
     /// Wait, read what has arrived, then service the timers: acknowledgements already
     /// received must not trigger a retransmission.
     fn service(&mut self, wait: Duration) -> Result<()> {
+        let wait = self.retransmit.cap_wait(wait, Instant::now());
         if !wait.is_zero() {
             std::thread::sleep(wait);
         }
@@ -401,9 +426,10 @@ impl Connection {
             }
             self.last_received = Instant::now();
             self.peer_active = true;
-            if self.send_window.acknowledge(frame.ack) > 0 {
-                self.retry_interval = RETRY_INTERVAL;
-                self.last_retry = self.last_received;
+            let retired = self.send_window.acknowledge(frame.ack);
+            if retired > 0 {
+                self.retransmit.acknowledged(retired);
+                debug_assert_eq!(self.retransmit.len(), self.send_window.len());
             }
             let mut ack_needed = false;
             for packet in frame.packets {
@@ -478,6 +504,7 @@ impl Connection {
         self.peer = Some(peer);
         self.state = State::Connected;
         self.send_window.reset();
+        self.retransmit.clear();
         self.receive_window.reset();
         self.received_reliable = false;
         self.peer_active = false;
@@ -594,7 +621,7 @@ impl Connection {
         let flushed = self.flush(timeout);
         let sent = if self.state == State::Connected {
             let packet = protocol::Disconnect::default().to_packet()?;
-            let seq = self.send_window.push(packet.clone());
+            let seq = self.push_reliable(packet.clone());
             match seq {
                 Ok(seq) => self.send_packets(seq, seq, vec![packet]),
                 // Last resort when even the reserved slot is taken: a Fin closing
@@ -618,8 +645,17 @@ impl Connection {
     fn close_local(&mut self) {
         self.state = State::Closed;
         self.send_window.reset();
+        self.retransmit.clear();
         self.receive_window.reset();
         self.retransmit_now = false;
+    }
+    /// The only way a reliable packet enters the send window, so that the timer's
+    /// sequencing timestamps stay aligned with the window.
+    fn push_reliable(&mut self, packet: Packet) -> Result<u16> {
+        let seq = self.send_window.push(packet)?;
+        self.retransmit.sequenced(Instant::now());
+        debug_assert_eq!(self.retransmit.len(), self.send_window.len());
+        Ok(seq)
     }
 }
 impl Drop for Connection {
@@ -627,5 +663,264 @@ impl Drop for Connection {
         if self.state == State::Connected {
             let _ = self.disconnect(Duration::ZERO);
         }
+    }
+}
+
+/// Deterministic retransmission timer. It never reads a clock: callers pass the
+/// current `Instant`, so tests can drive it with a synthetic one.
+///
+/// `sent` holds the sequencing time of each packet of the send window, oldest first.
+/// It is positional (entry `i` belongs to the `i`-th oldest unacknowledged packet), so
+/// it needs no sequence numbers and is not affected by their wrap-around.
+#[derive(Debug, Default)]
+struct RetransmitTimer {
+    sent: VecDeque<Instant>,
+    deadline: Option<Instant>,
+}
+impl RetransmitTimer {
+    /// Number of timestamps; equals the length of the send window.
+    fn len(&self) -> usize {
+        self.sent.len()
+    }
+    /// Record a packet pushed to the send window. It arms the deadline when none is
+    /// armed; it never moves an armed one.
+    fn sequenced(&mut self, now: Instant) {
+        self.sent.push_back(now);
+        if self.deadline.is_none() {
+            self.deadline = self.sent.front().map(|&oldest| oldest + ACK_TIMEOUT);
+        }
+    }
+    /// `retired` oldest packets were acknowledged. An empty window cancels the timer;
+    /// otherwise the deadline is the later of the armed one and the new oldest packet's
+    /// sequencing time plus [`ACK_TIMEOUT`]: progress never brings a batch forward, and
+    /// a young packet is not retransmitted before it has waited for its own timeout.
+    fn acknowledged(&mut self, retired: usize) {
+        self.sent.drain(..retired.min(self.sent.len()));
+        self.deadline = self.sent.front().map(|&oldest| {
+            let first = oldest + ACK_TIMEOUT;
+            self.deadline.map_or(first, |previous| previous.max(first))
+        });
+    }
+    /// Whether a batch is due at `now`. If so, rearm to `now + RETRANSMIT_INTERVAL`
+    /// from the actual firing time: a stalled loop gets one batch, not a burst.
+    fn fire_if_due(&mut self, now: Instant) -> bool {
+        if self.deadline.is_none_or(|deadline| now < deadline) {
+            return false;
+        }
+        self.restart(now);
+        true
+    }
+    /// An immediate batch at `now`: rearm, or cancel when the window is empty.
+    fn restart(&mut self, now: Instant) {
+        self.deadline = (!self.sent.is_empty()).then(|| now + RETRANSMIT_INTERVAL);
+    }
+    /// Forget everything: reset, new session or close.
+    fn clear(&mut self) {
+        self.sent.clear();
+        self.deadline = None;
+    }
+    /// Limit an idle wait so that a batch fires at its deadline: zero when it is due,
+    /// `requested` unchanged when no deadline is armed.
+    fn cap_wait(&self, requested: Duration, now: Instant) -> Duration {
+        self.deadline.map_or(requested, |deadline| {
+            requested.min(deadline.saturating_duration_since(now))
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::protocol::SEQUENCE_MODULUS;
+
+    const MS: Duration = Duration::from_millis(1);
+
+    #[test]
+    fn constants() {
+        assert_eq!(ACK_TIMEOUT, 100 * MS);
+        assert_eq!(RETRANSMIT_INTERVAL, Duration::from_nanos(33_333_333));
+    }
+
+    #[test]
+    fn total_loss_fires_one_batch_per_deadline() {
+        let t0 = Instant::now();
+        let mut timer = RetransmitTimer::default();
+        timer.sequenced(t0);
+        assert!(!timer.fire_if_due(t0 + 99 * MS));
+        let first = t0 + ACK_TIMEOUT;
+        assert!(timer.fire_if_due(first));
+        assert!(!timer.fire_if_due(first));
+        assert_eq!(timer.deadline, Some(first + RETRANSMIT_INTERVAL));
+        assert!(!timer.fire_if_due(first + RETRANSMIT_INTERVAL - Duration::from_nanos(1)));
+        assert!(timer.fire_if_due(first + RETRANSMIT_INTERVAL));
+        assert!(!timer.fire_if_due(first + RETRANSMIT_INTERVAL));
+        assert_eq!(timer.deadline, Some(first + 2 * RETRANSMIT_INTERVAL));
+        assert!(timer.fire_if_due(first + 2 * RETRANSMIT_INTERVAL));
+    }
+
+    #[test]
+    fn partial_ack_keeps_the_scheduled_spacing() {
+        let t0 = Instant::now();
+        let mut timer = RetransmitTimer::default();
+        timer.sequenced(t0);
+        timer.sequenced(t0);
+        assert!(timer.fire_if_due(t0 + ACK_TIMEOUT));
+        assert!(timer.fire_if_due(t0 + ACK_TIMEOUT + RETRANSMIT_INTERVAL));
+        // The first packet is acknowledged at 140 ms.
+        timer.acknowledged(1);
+        assert_eq!(
+            timer.deadline,
+            Some(t0 + ACK_TIMEOUT + 2 * RETRANSMIT_INTERVAL)
+        );
+        assert_eq!(timer.len(), 1);
+        assert!(!timer.fire_if_due(t0 + 166 * MS));
+        assert!(timer.fire_if_due(t0 + 167 * MS));
+        // The batch covers the remaining packet only.
+        assert_eq!(timer.len(), 1);
+        assert_eq!(timer.deadline, Some(t0 + 167 * MS + RETRANSMIT_INTERVAL));
+    }
+
+    #[test]
+    fn partial_ack_uses_the_age_of_the_new_oldest_packet() {
+        let t0 = Instant::now();
+        let mut timer = RetransmitTimer::default();
+        timer.sequenced(t0);
+        timer.sequenced(t0 + 90 * MS);
+        assert_eq!(timer.deadline, Some(t0 + ACK_TIMEOUT));
+        timer.acknowledged(1);
+        assert_eq!(timer.deadline, Some(t0 + 190 * MS));
+        assert!(!timer.fire_if_due(t0 + 189 * MS));
+        assert!(timer.fire_if_due(t0 + 191 * MS));
+    }
+
+    #[test]
+    fn ack_without_a_deadline_uses_the_new_oldest_packet() {
+        let t0 = Instant::now();
+        let mut timer = RetransmitTimer::default();
+        timer.sent.extend([t0, t0 + 10 * MS]);
+        timer.acknowledged(1);
+        assert_eq!(timer.deadline, Some(t0 + 110 * MS));
+        // More retired packets than timestamps is tolerated.
+        timer.acknowledged(5);
+        assert_eq!(timer.len(), 0);
+        assert_eq!(timer.deadline, None);
+    }
+
+    #[test]
+    fn stalled_loop_fires_one_batch_without_catch_up() {
+        let t0 = Instant::now();
+        let mut timer = RetransmitTimer::default();
+        timer.sequenced(t0);
+        let late = t0 + Duration::from_secs(10);
+        assert!(timer.fire_if_due(late));
+        assert!(!timer.fire_if_due(late));
+        assert_eq!(timer.deadline, Some(late + RETRANSMIT_INTERVAL));
+    }
+
+    #[test]
+    fn timestamps_follow_the_send_window_across_sequence_wrap() {
+        use crate::window::SendWindow;
+        let t0 = Instant::now();
+        let mut window = SendWindow::<()>::default();
+        let mut timer = RetransmitTimer::default();
+        // Push and acknowledge packet by packet, with a second packet in flight, until
+        // the window has sequenced SEQUENCE_MODULUS + 2 packets (the wrap).
+        let total = SEQUENCE_MODULUS as u32 + 2;
+        let mut wrapped = false;
+        for n in 0..total {
+            let seq = window.push(()).unwrap();
+            timer.sequenced(t0 + n * MS);
+            wrapped |= seq == 0 && n > 0;
+            if window.len() == 2 {
+                // Retire the oldest: the deadline follows the new oldest packet.
+                let oldest = window.iter().next().unwrap().0;
+                assert_eq!(window.acknowledge(oldest), 1);
+                timer.acknowledged(1);
+                assert_eq!(timer.deadline, Some(t0 + n * MS + ACK_TIMEOUT));
+            }
+            assert_eq!(timer.len(), window.len());
+        }
+        assert!(wrapped);
+        let last = window.iter().next().unwrap().0;
+        assert_eq!(window.acknowledge(last), 1);
+        timer.acknowledged(1);
+        assert_eq!((timer.len(), timer.deadline), (0, None));
+    }
+
+    #[test]
+    fn stop_sequenced_while_waiting_does_not_move_the_deadline() {
+        let t0 = Instant::now();
+        let mut timer = RetransmitTimer::default();
+        timer.sequenced(t0);
+        timer.sequenced(t0 + 50 * MS); // StopAllMotors
+        assert_eq!(timer.deadline, Some(t0 + ACK_TIMEOUT));
+        assert!(!timer.fire_if_due(t0 + 99 * MS));
+        // One batch for the whole window; the connection sends it oldest first.
+        assert!(timer.fire_if_due(t0 + 100 * MS));
+        assert_eq!(timer.len(), 2);
+    }
+
+    #[test]
+    fn a_full_window_keeps_one_timestamp_per_packet() {
+        let t0 = Instant::now();
+        let mut timer = RetransmitTimer::default();
+        for _ in 0..WINDOW_SIZE {
+            timer.sequenced(t0);
+        }
+        assert_eq!(timer.len(), WINDOW_SIZE);
+        assert_eq!(timer.deadline, Some(t0 + ACK_TIMEOUT));
+    }
+
+    #[test]
+    fn clear_cancels_everything() {
+        let t0 = Instant::now();
+        let mut timer = RetransmitTimer::default();
+        timer.sequenced(t0);
+        timer.sequenced(t0);
+        timer.clear();
+        assert_eq!(timer.len(), 0);
+        assert_eq!(timer.deadline, None);
+        assert!(!timer.fire_if_due(t0 + Duration::from_secs(11)));
+    }
+
+    #[test]
+    fn full_ack_cancels_the_timer() {
+        let t0 = Instant::now();
+        let mut timer = RetransmitTimer::default();
+        timer.sequenced(t0);
+        timer.acknowledged(1);
+        assert_eq!(timer.deadline, None);
+        assert!(!timer.fire_if_due(t0 + Duration::from_secs(10)));
+        // Also after a retry.
+        let t1 = t0 + Duration::from_secs(20);
+        timer.sequenced(t1);
+        assert!(timer.fire_if_due(t1 + ACK_TIMEOUT));
+        timer.acknowledged(1);
+        assert_eq!((timer.len(), timer.deadline), (0, None));
+        assert!(!timer.fire_if_due(t1 + Duration::from_secs(10)));
+    }
+
+    #[test]
+    fn immediate_restart_rearms_or_cancels() {
+        let t0 = Instant::now();
+        let mut timer = RetransmitTimer::default();
+        timer.restart(t0);
+        assert_eq!(timer.deadline, None);
+        timer.sequenced(t0);
+        timer.restart(t0 + 5 * MS);
+        assert_eq!(timer.deadline, Some(t0 + 5 * MS + RETRANSMIT_INTERVAL));
+    }
+
+    #[test]
+    fn wait_is_capped_at_the_deadline() {
+        let t0 = Instant::now();
+        let mut timer = RetransmitTimer::default();
+        let wait = 10 * MS;
+        assert_eq!(timer.cap_wait(wait, t0), wait);
+        timer.sequenced(t0);
+        assert_eq!(timer.cap_wait(wait, t0), wait);
+        assert_eq!(timer.cap_wait(wait, t0 + 95 * MS), 5 * MS);
+        assert_eq!(timer.cap_wait(wait, t0 + 100 * MS), Duration::ZERO);
+        assert_eq!(timer.cap_wait(wait, t0 + 500 * MS), Duration::ZERO);
     }
 }
