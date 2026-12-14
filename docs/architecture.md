@@ -57,8 +57,15 @@ The `connection` module documentation details these policies:
   included, are ignored entirely, acknowledgements too.
 - A successful send is committed and retransmitted until acknowledged; an error
   means nothing was queued, so a retry cannot run a command twice.
-- Datagrams are read before retransmitting. The retransmission interval doubles
-  from 100 ms up to 1 s while nothing is acknowledged.
+- Datagrams are read before retransmitting. The first retransmission is due
+  100 ms after the oldest unacknowledged packet was sequenced, then the whole
+  window is re-sent every 1/30 s. A partial acknowledgement moves the deadline to
+  the later of the previous deadline and the new oldest packet's sequencing time
+  plus 100 ms; an empty window cancels the timer; a stalled loop sends one batch,
+  not the missed ones. Sending is never paced, so a stop goes out at once, and the
+  last window slot stays reserved for `StopAllMotors`.
+- Outbound frames are limited to 1051 bytes (1037 of payload); received datagrams
+  may reach 2048 bytes because the robot has been seen sending 1414-byte frames.
 - A client closes after 10 s without any valid datagram from the robot, which
   answers pings every 500 ms and streams its state at about 30 Hz
   (`Connection::set_peer_timeout`). A `Fin` or `Disconnect` during the
