@@ -26,6 +26,7 @@ pub mod filter;
 pub mod firmware;
 pub mod flatbuffer;
 pub mod frame;
+pub mod freeplay_engine;
 pub mod image;
 pub mod lights;
 pub mod markers;

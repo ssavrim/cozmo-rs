@@ -1,0 +1,1322 @@
+{
+ "comment": "Shared parity vectors for the pure freeplay engine (pycozmo and cozmo-rs). Synthetic values only; no original application data. Transitions are [event_id, state, reason]; scores match within 1e-9.",
+ "scenarios": [
+  {
+   "name": "priority_interrupt_and_cooldown_at_admission",
+   "start": 0,
+   "steps": [
+    {
+     "event": {
+      "cooldown_seconds": 45,
+      "kind": "face",
+      "rank": 40
+     },
+     "expect": {
+      "pending": [
+       1
+      ],
+      "transitions": [
+       [
+        1,
+        "received",
+        null
+       ],
+       [
+        1,
+        "pending",
+        null
+       ]
+      ]
+     },
+     "now": 0,
+     "op": "receive"
+    },
+    {
+     "event": {
+      "cooldown_seconds": 8,
+      "kind": "cube_moved",
+      "rank": 45,
+      "source": "1"
+     },
+     "expect": {
+      "pending": [
+       1,
+       2
+      ]
+     },
+     "now": 0,
+     "op": "receive"
+    },
+    {
+     "expect": {
+      "event_id": 2,
+      "pending": [
+       1
+      ],
+      "reserved": 2,
+      "transitions": [
+       [
+        2,
+        "reserved",
+        null
+       ]
+      ]
+     },
+     "now": 0,
+     "op": "reserve"
+    },
+    {
+     "ends_at": 2,
+     "expect": {
+      "active": 2,
+      "transitions": [
+       [
+        2,
+        "admitted",
+        null
+       ]
+      ]
+     },
+     "id": 2,
+     "now": 0,
+     "op": "admit"
+    },
+    {
+     "event": {
+      "cooldown_seconds": 10,
+      "kind": "shake",
+      "rank": 85
+     },
+     "expect": {
+      "pending": [
+       1,
+       3
+      ]
+     },
+     "now": 0.5,
+     "op": "receive"
+    },
+    {
+     "busy": true,
+     "expect": {
+      "event_id": 3,
+      "transitions": [
+       [
+        3,
+        "reserved",
+        null
+       ]
+      ]
+     },
+     "now": 0.5,
+     "op": "reserve"
+    },
+    {
+     "ends_at": 3,
+     "expect": {
+      "active": 3,
+      "transitions": [
+       [
+        2,
+        "interrupted",
+        "interrupted_by_shake"
+       ],
+       [
+        3,
+        "admitted",
+        null
+       ]
+      ]
+     },
+     "id": 3,
+     "now": 0.5,
+     "op": "admit"
+    },
+    {
+     "expect": {
+      "active": null,
+      "media_blocks": false,
+      "transitions": [
+       [
+        3,
+        "done",
+        null
+       ]
+      ]
+     },
+     "now": 3,
+     "op": "advance"
+    },
+    {
+     "event": {
+      "cooldown_seconds": 10,
+      "kind": "shake",
+      "rank": 85
+     },
+     "expect": {
+      "pending": [
+       1,
+       4
+      ]
+     },
+     "now": 3,
+     "op": "receive"
+    },
+    {
+     "expect": {
+      "event_id": 1,
+      "pending": [],
+      "transitions": [
+       [
+        4,
+        "refused",
+        "cooldown"
+       ],
+       [
+        1,
+        "reserved",
+        null
+       ]
+      ]
+     },
+     "now": 3,
+     "op": "reserve"
+    },
+    {
+     "ends_at": 5,
+     "expect": {
+      "active": 1
+     },
+     "id": 1,
+     "now": 3,
+     "op": "admit"
+    },
+    {
+     "expect": {
+      "active": null,
+      "transitions": [
+       [
+        1,
+        "done",
+        null
+       ]
+      ]
+     },
+     "now": 5,
+     "op": "advance"
+    }
+   ]
+  },
+  {
+   "name": "probability_merge_and_expiry_are_never_silent",
+   "start": 0,
+   "steps": [
+    {
+     "draws": [
+      0.5
+     ],
+     "event": {
+      "kind": "hiccup",
+      "probability": 0.15,
+      "rank": 20
+     },
+     "expect": {
+      "draws_consumed": 1,
+      "pending": [],
+      "transitions": [
+       [
+        1,
+        "received",
+        null
+       ],
+       [
+        1,
+        "refused",
+        "probability"
+       ]
+      ]
+     },
+     "now": 0,
+     "op": "receive"
+    },
+    {
+     "draws": [
+      0.1
+     ],
+     "event": {
+      "kind": "hiccup",
+      "probability": 0.15,
+      "rank": 20
+     },
+     "expect": {
+      "draws_consumed": 1,
+      "transitions": [
+       [
+        2,
+        "received",
+        null
+       ],
+       [
+        2,
+        "pending",
+        null
+       ]
+      ]
+     },
+     "now": 0,
+     "op": "receive"
+    },
+    {
+     "event": {
+      "kind": "cliff",
+      "merge_key": "cliff",
+      "merge_window_seconds": 6,
+      "rank": 90
+     },
+     "expect": {
+      "pending": [
+       2,
+       3
+      ]
+     },
+     "now": 0,
+     "op": "receive"
+    },
+    {
+     "event": {
+      "kind": "cliff",
+      "merge_key": "cliff",
+      "merge_window_seconds": 6,
+      "rank": 90
+     },
+     "expect": {
+      "pending": [
+       2,
+       3
+      ],
+      "transitions": [
+       [
+        4,
+        "received",
+        null
+       ],
+       [
+        4,
+        "merged",
+        "merged_into_3"
+       ]
+      ]
+     },
+     "now": 0,
+     "op": "receive"
+    },
+    {
+     "expect": {
+      "event_id": 3
+     },
+     "now": 0,
+     "op": "reserve"
+    },
+    {
+     "ends_at": 1,
+     "expect": {
+      "active": 3
+     },
+     "id": 3,
+     "now": 0,
+     "op": "admit"
+    },
+    {
+     "expect": {
+      "transitions": [
+       [
+        3,
+        "done",
+        null
+       ]
+      ]
+     },
+     "now": 1,
+     "op": "advance"
+    },
+    {
+     "event": {
+      "kind": "cliff",
+      "merge_key": "cliff",
+      "merge_window_seconds": 6,
+      "rank": 90
+     },
+     "expect": {
+      "pending": [
+       2
+      ],
+      "transitions": [
+       [
+        5,
+        "received",
+        null
+       ],
+       [
+        5,
+        "merged",
+        "merged_into_3"
+       ]
+      ]
+     },
+     "now": 2,
+     "op": "receive"
+    },
+    {
+     "expect": {
+      "pending": [],
+      "transitions": [
+       [
+        2,
+        "expired",
+        "expired"
+       ]
+      ]
+     },
+     "now": 36,
+     "op": "advance"
+    }
+   ]
+  },
+  {
+   "config": {
+    "queue_capacity": 2
+   },
+   "name": "overflow_displaces_with_a_transition",
+   "start": 0,
+   "steps": [
+    {
+     "event": {
+      "kind": "a",
+      "rank": 10
+     },
+     "expect": {
+      "pending": [
+       1
+      ]
+     },
+     "now": 0,
+     "op": "receive"
+    },
+    {
+     "event": {
+      "kind": "b",
+      "rank": 20
+     },
+     "expect": {
+      "pending": [
+       1,
+       2
+      ]
+     },
+     "now": 0,
+     "op": "receive"
+    },
+    {
+     "event": {
+      "kind": "c",
+      "rank": 30
+     },
+     "expect": {
+      "pending": [
+       2,
+       3
+      ],
+      "transitions": [
+       [
+        3,
+        "received",
+        null
+       ],
+       [
+        1,
+        "refused",
+        "displaced_by_higher_rank"
+       ],
+       [
+        3,
+        "pending",
+        null
+       ]
+      ]
+     },
+     "now": 0,
+     "op": "receive"
+    },
+    {
+     "event": {
+      "kind": "d",
+      "rank": 5
+     },
+     "expect": {
+      "pending": [
+       2,
+       3
+      ],
+      "transitions": [
+       [
+        4,
+        "received",
+        null
+       ],
+       [
+        4,
+        "refused",
+        "queue_full"
+       ]
+      ]
+     },
+     "now": 0,
+     "op": "receive"
+    }
+   ]
+  },
+  {
+   "name": "active_watchdog_bounds_but_never_truncates_a_long_clip",
+   "start": 0,
+   "steps": [
+    {
+     "event": {
+      "kind": "cube_moved",
+      "rank": 45
+     },
+     "expect": {
+      "pending": [
+       1
+      ]
+     },
+     "now": 0,
+     "op": "receive"
+    },
+    {
+     "expect": {
+      "event_id": 1
+     },
+     "now": 0,
+     "op": "reserve"
+    },
+    {
+     "ends_at": 1,
+     "expect": {
+      "active": 1
+     },
+     "id": 1,
+     "now": 0,
+     "op": "admit"
+    },
+    {
+     "event": {
+      "kind": "face",
+      "rank": 40
+     },
+     "expect": {
+      "pending": [
+       2
+      ]
+     },
+     "now": 0,
+     "op": "receive"
+    },
+    {
+     "expect": {
+      "active": 1,
+      "media_blocks": true,
+      "transitions": []
+     },
+     "media_busy": true,
+     "now": 3.9,
+     "op": "advance"
+    },
+    {
+     "expect": {
+      "active": null,
+      "media_blocks": false,
+      "transitions": [
+       [
+        1,
+        "interrupted",
+        "watchdog/media_busy_timeout"
+       ]
+      ]
+     },
+     "media_busy": true,
+     "now": 4,
+     "op": "advance"
+    },
+    {
+     "expect": {
+      "event_id": 2,
+      "media_blocks": false,
+      "transitions": [
+       [
+        2,
+        "reserved",
+        null
+       ]
+      ]
+     },
+     "media_busy": true,
+     "now": 4,
+     "op": "reserve"
+    },
+    {
+     "ends_at": 28,
+     "expect": {
+      "active": 2
+     },
+     "id": 2,
+     "now": 4,
+     "op": "admit"
+    },
+    {
+     "expect": {
+      "active": 2,
+      "media_blocks": true,
+      "transitions": []
+     },
+     "media_busy": true,
+     "now": 25,
+     "op": "advance"
+    },
+    {
+     "expect": {
+      "active": null,
+      "transitions": [
+       [
+        2,
+        "done",
+        null
+       ]
+      ]
+     },
+     "now": 28,
+     "op": "advance"
+    }
+   ]
+  },
+  {
+   "name": "watchdog_deadline_includes_the_event_hold",
+   "start": 0,
+   "steps": [
+    {
+     "event": {
+      "hold_seconds": 2.5,
+      "kind": "groggy",
+      "rank": 70
+     },
+     "expect": {
+      "pending": [
+       1
+      ]
+     },
+     "now": 0,
+     "op": "receive"
+    },
+    {
+     "expect": {
+      "event_id": 1
+     },
+     "now": 0,
+     "op": "reserve"
+    },
+    {
+     "ends_at": 1,
+     "expect": {
+      "active": 1
+     },
+     "id": 1,
+     "now": 0,
+     "op": "admit"
+    },
+    {
+     "expect": {
+      "active": 1,
+      "media_blocks": true,
+      "transitions": []
+     },
+     "media_busy": true,
+     "now": 5.4,
+     "op": "advance"
+    },
+    {
+     "expect": {
+      "active": null,
+      "media_blocks": false,
+      "transitions": [
+       [
+        1,
+        "interrupted",
+        "watchdog/media_busy_timeout"
+       ]
+      ]
+     },
+     "media_busy": true,
+     "now": 5.5,
+     "op": "advance"
+    }
+   ]
+  },
+  {
+   "name": "idle_watchdog_unblocks_once_per_busy_episode",
+   "start": 0,
+   "steps": [
+    {
+     "event": {
+      "kind": "face",
+      "rank": 40
+     },
+     "expect": {
+      "pending": [
+       1
+      ]
+     },
+     "now": 0,
+     "op": "receive"
+    },
+    {
+     "expect": {
+      "media_blocks": true
+     },
+     "media_busy": true,
+     "now": 0,
+     "op": "advance"
+    },
+    {
+     "expect": {
+      "media_blocks": true,
+      "transitions": []
+     },
+     "media_busy": true,
+     "now": 19.9,
+     "op": "advance"
+    },
+    {
+     "expect": {
+      "media_blocks": false,
+      "transitions": [
+       [
+        0,
+        "timeout",
+        "watchdog/media_busy_timeout_no_active"
+       ]
+      ]
+     },
+     "media_busy": true,
+     "now": 20,
+     "op": "advance"
+    },
+    {
+     "expect": {
+      "media_blocks": false,
+      "transitions": []
+     },
+     "media_busy": true,
+     "now": 21,
+     "op": "advance"
+    },
+    {
+     "expect": {
+      "media_blocks": false
+     },
+     "now": 22,
+     "op": "advance"
+    },
+    {
+     "expect": {
+      "media_blocks": true
+     },
+     "media_busy": true,
+     "now": 23,
+     "op": "advance"
+    },
+    {
+     "busy": true,
+     "expect": {
+      "event_id": null,
+      "pending": [
+       1
+      ]
+     },
+     "media_busy": true,
+     "now": 23,
+     "op": "reserve"
+    }
+   ]
+  },
+  {
+   "config": {
+    "freeplay_first_delay_seconds": 100
+   },
+   "name": "anti_silence_with_a_face",
+   "start": 0,
+   "steps": [
+    {
+     "expect": {
+      "event_id": null,
+      "mood": "Default",
+      "transitions": []
+     },
+     "now": 19.9,
+     "observation": {
+      "face": true
+     },
+     "op": "background"
+    },
+    {
+     "expect": {
+      "event_kind": "fallback",
+      "event_situation": "social_glance",
+      "transitions": [
+       [
+        1,
+        "received",
+        null
+       ],
+       [
+        1,
+        "pending",
+        null
+       ]
+      ]
+     },
+     "now": 20,
+     "observation": {
+      "face": true
+     },
+     "op": "background"
+    }
+   ]
+  },
+  {
+   "name": "boredom_progression_and_interaction_reset",
+   "start": 0,
+   "steps": [
+    {
+     "expect": {
+      "event_kind": "fallback",
+      "event_situation": "bored",
+      "pending": [
+       1
+      ]
+     },
+     "now": 30,
+     "observation": {},
+     "op": "background"
+    },
+    {
+     "expect": {
+      "event_id": 1
+     },
+     "now": 30,
+     "op": "reserve"
+    },
+    {
+     "ends_at": 31,
+     "expect": {
+      "active": 1,
+      "boredom": 1
+     },
+     "id": 1,
+     "now": 30,
+     "op": "admit"
+    },
+    {
+     "expect": {
+      "transitions": [
+       [
+        1,
+        "done",
+        null
+       ]
+      ]
+     },
+     "now": 31,
+     "op": "advance"
+    },
+    {
+     "expect": {
+      "event_family": "exploration",
+      "event_kind": "boredom_activity",
+      "pending": [
+       2
+      ]
+     },
+     "now": 60,
+     "observation": {},
+     "op": "background"
+    },
+    {
+     "expect": {
+      "boredom": 0,
+      "pending": [],
+      "transitions": [
+       [
+        2,
+        "refused",
+        "interaction"
+       ]
+      ]
+     },
+     "now": 60,
+     "op": "interacted"
+    },
+    {
+     "expect": {
+      "event_kind": "fallback",
+      "event_situation": "bored",
+      "pending": [
+       3
+      ]
+     },
+     "now": 90,
+     "observation": {},
+     "op": "background"
+    },
+    {
+     "expect": {
+      "event_id": 3
+     },
+     "now": 90,
+     "op": "reserve"
+    },
+    {
+     "ends_at": 91,
+     "expect": {
+      "boredom": 1
+     },
+     "id": 3,
+     "now": 90,
+     "op": "admit"
+    },
+    {
+     "expect": {
+      "transitions": [
+       [
+        3,
+        "done",
+        null
+       ]
+      ]
+     },
+     "now": 91,
+     "op": "advance"
+    },
+    {
+     "expect": {
+      "event_kind": "boredom_activity",
+      "pending": [
+       4
+      ]
+     },
+     "now": 150,
+     "observation": {},
+     "op": "background"
+    },
+    {
+     "expect": {
+      "event_id": 4
+     },
+     "now": 150,
+     "op": "reserve"
+    },
+    {
+     "ends_at": 151,
+     "expect": {
+      "boredom": 2
+     },
+     "id": 4,
+     "now": 150,
+     "op": "admit"
+    },
+    {
+     "expect": {
+      "transitions": [
+       [
+        4,
+        "done",
+        null
+       ]
+      ]
+     },
+     "now": 151,
+     "op": "advance"
+    },
+    {
+     "expect": {
+      "event_kind": "boredom_protest",
+      "event_situation": "bored_protest",
+      "pending": [
+       5
+      ]
+     },
+     "now": 180,
+     "observation": {},
+     "op": "background"
+    }
+   ]
+  },
+  {
+   "name": "activity_scoring_repetition_running_and_mood",
+   "start": 0,
+   "steps": [
+    {
+     "current_family": "idle",
+     "draws": [
+      0.5,
+      0.2
+     ],
+     "eligible": [
+      "social",
+      "idle",
+      "calm"
+     ],
+     "expect": {
+      "draws_consumed": 2,
+      "scores": [
+       [
+        "social",
+        0.95
+       ],
+       [
+        "idle",
+        0.6541666666666666
+       ],
+       [
+        "calm",
+        0.14
+       ]
+      ]
+     },
+     "family_started_at": 95,
+     "last_stop": {
+      "calm": 100,
+      "social": 55
+     },
+     "mood": "Sad",
+     "now": 100,
+     "op": "score"
+    }
+   ]
+  },
+  {
+   "name": "critical_need_strictly_prioritizes_calm",
+   "start": 0,
+   "steps": [
+    {
+     "draws": [
+      0.5
+     ],
+     "expect": {
+      "draws_consumed": 1,
+      "event_family": "calm",
+      "event_kind": "freeplay",
+      "mood": "Default"
+     },
+     "now": 4,
+     "observation": {
+      "face": true,
+      "needs_brackets": {
+       "energy": "Critical",
+       "play": "Normal"
+      }
+     },
+     "op": "background"
+    }
+   ]
+  },
+  {
+   "name": "low_energy_excludes_wheel_families_from_scoring",
+   "start": 0,
+   "steps": [
+    {
+     "draws": [
+      0,
+      0,
+      0
+     ],
+     "expect": {
+      "draws_consumed": 3,
+      "event_family": "idle",
+      "event_kind": "freeplay",
+      "mood": "Happy",
+      "scores": [
+       [
+        "idle",
+        1.0
+       ],
+       [
+        "calm",
+        0.8
+       ]
+      ]
+     },
+     "now": 4,
+     "observation": {
+      "happy": 0.5,
+      "needs_brackets": {
+       "energy": "Warning"
+      }
+     },
+     "op": "background"
+    }
+   ]
+  },
+  {
+   "name": "requeue_reservation_timeout_open_ended_and_cancel",
+   "start": 0,
+   "steps": [
+    {
+     "event": {
+      "kind": "a",
+      "rank": 40
+     },
+     "expect": {
+      "pending": [
+       1
+      ]
+     },
+     "now": 0,
+     "op": "receive"
+    },
+    {
+     "event": {
+      "kind": "b",
+      "rank": 30
+     },
+     "expect": {
+      "pending": [
+       1,
+       2
+      ]
+     },
+     "now": 0,
+     "op": "receive"
+    },
+    {
+     "expect": {
+      "event_id": 1
+     },
+     "now": 0,
+     "op": "reserve"
+    },
+    {
+     "expect": {
+      "pending": [
+       2,
+       1
+      ],
+      "transitions": [
+       [
+        1,
+        "pending",
+        "playback_blocked"
+       ]
+      ]
+     },
+     "id": 1,
+     "now": 0.1,
+     "op": "requeue",
+     "reason": "playback_blocked"
+    },
+    {
+     "expect": {
+      "event_id": null,
+      "pending": [
+       2,
+       1
+      ],
+      "transitions": []
+     },
+     "not_ready_kinds": [
+      "b"
+     ],
+     "now": 0.2,
+     "op": "reserve"
+    },
+    {
+     "expect": {
+      "event_id": 1,
+      "transitions": [
+       [
+        1,
+        "reserved",
+        null
+       ]
+      ]
+     },
+     "not_ready_kinds": [
+      "b"
+     ],
+     "now": 0.6,
+     "op": "reserve"
+    },
+    {
+     "expect": {
+      "reserved": null,
+      "transitions": [
+       [
+        1,
+        "refused",
+        "reservation_timeout"
+       ]
+      ]
+     },
+     "now": 15.6,
+     "op": "advance"
+    },
+    {
+     "event": {
+      "kind": "c",
+      "rank": 50
+     },
+     "expect": {
+      "pending": [
+       2,
+       3
+      ]
+     },
+     "now": 15.6,
+     "op": "receive"
+    },
+    {
+     "expect": {
+      "event_id": 3
+     },
+     "now": 15.6,
+     "op": "reserve"
+    },
+    {
+     "ends_at": null,
+     "expect": {
+      "active": 3
+     },
+     "id": 3,
+     "now": 15.6,
+     "op": "admit"
+    },
+    {
+     "expect": {
+      "active": 3,
+      "media_blocks": true,
+      "transitions": [
+       [
+        2,
+        "expired",
+        "lower_rank_while_busy"
+       ]
+      ],
+      "pending": []
+     },
+     "media_busy": true,
+     "now": 100,
+     "op": "advance"
+    },
+    {
+     "expect": {
+      "active": null,
+      "pending": [],
+      "transitions": [
+       [
+        3,
+        "interrupted",
+        "stop"
+       ]
+      ]
+     },
+     "now": 100,
+     "op": "cancel",
+     "reason": "stop"
+    }
+   ]
+  },
+  {
+   "name": "change_family_excludes_it_from_the_next_choice",
+   "start": 0,
+   "steps": [
+    {
+     "op": "background",
+     "now": 4,
+     "observation": {},
+     "draws": [
+      0,
+      0,
+      0,
+      0
+     ],
+     "expect": {
+      "event_kind": "freeplay",
+      "event_family": "exploration",
+      "draws_consumed": 4
+     }
+    },
+    {
+     "op": "reserve",
+     "now": 4,
+     "expect": {
+      "event_id": 1
+     }
+    },
+    {
+     "op": "admit",
+     "now": 4,
+     "id": 1,
+     "ends_at": 5,
+     "expect": {
+      "active": 1
+     }
+    },
+    {
+     "op": "advance",
+     "now": 5,
+     "expect": {
+      "transitions": [
+       [
+        1,
+        "done",
+        null
+       ]
+      ],
+      "active": null
+     }
+    },
+    {
+     "op": "change_family",
+     "now": 5,
+     "expect": {
+      "transitions": []
+     }
+    },
+    {
+     "op": "background",
+     "now": 7,
+     "observation": {},
+     "draws": [
+      0,
+      0,
+      0
+     ],
+     "expect": {
+      "event_kind": "freeplay",
+      "event_family": "idle",
+      "draws_consumed": 3,
+      "scores": [
+       [
+        "idle",
+        1.0
+       ],
+       [
+        "calm",
+        0.8
+       ]
+      ]
+     }
+    }
+   ]
+  }
+ ],
+ "version": 1
+}
