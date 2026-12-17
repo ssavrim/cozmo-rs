@@ -1,5 +1,1032 @@
 {
- "comment": "Shared parity vectors for the pure freeplay engine (pycozmo and cozmo-rs). Synthetic values only; no original application data. Transitions are [event_id, state, reason]; scores match within 1e-9.",
+ "activity_vectors": [
+  {
+   "create_draws": [
+    0.5
+   ],
+   "create_now": 0,
+   "expect_create": {
+    "cooldown_until": 20.0,
+    "draws_consumed": 1
+   },
+   "name": "start_in_cooldown_redraw_and_mood_threshold",
+   "spec": {
+    "can_finish_after_seconds": 5,
+    "cooldown_base_seconds": 10,
+    "cooldown_span_seconds": 20,
+    "mood_threshold": 0.5,
+    "must_finish_after_seconds": 15,
+    "start_in_cooldown": true
+   },
+   "steps": [
+    {
+     "draws": [],
+     "expect": {
+      "cooldown_until": 20.0,
+      "draws_consumed": 0,
+      "wants": false
+     },
+     "mood": 1.0,
+     "now": 19,
+     "op": "wants_to_start"
+    },
+    {
+     "draws": [
+      0.25
+     ],
+     "expect": {
+      "cooldown_until": 35.0,
+      "draws_consumed": 1,
+      "wants": false
+     },
+     "mood": 0.4,
+     "now": 20,
+     "op": "wants_to_start"
+    },
+    {
+     "draws": [
+      0.0
+     ],
+     "expect": {
+      "cooldown_until": 45.0,
+      "draws_consumed": 1,
+      "wants": true
+     },
+     "mood": 0.5,
+     "now": 35,
+     "op": "wants_to_start"
+    },
+    {
+     "expect": {
+      "started_at": 35.0
+     },
+     "now": 35,
+     "op": "start"
+    },
+    {
+     "expect": {
+      "value": false
+     },
+     "now": 39,
+     "op": "can_finish"
+    },
+    {
+     "expect": {
+      "value": true
+     },
+     "now": 40,
+     "op": "can_finish"
+    },
+    {
+     "expect": {
+      "value": false
+     },
+     "now": 49,
+     "op": "must_finish"
+    },
+    {
+     "expect": {
+      "value": true
+     },
+     "now": 50,
+     "op": "must_finish"
+    },
+    {
+     "expect": {
+      "started_at": null
+     },
+     "now": 50,
+     "op": "finish"
+    },
+    {
+     "expect": {
+      "value": false
+     },
+     "now": 50,
+     "op": "can_finish"
+    }
+   ]
+  },
+  {
+   "create_draws": [],
+   "create_now": 100,
+   "expect_create": {
+    "cooldown_until": null,
+    "draws_consumed": 0
+   },
+   "name": "no_start_cooldown_first_check_redraws",
+   "spec": {
+    "can_finish_after_seconds": 0,
+    "cooldown_base_seconds": 5,
+    "cooldown_span_seconds": 10,
+    "mood_threshold": -0.2,
+    "must_finish_after_seconds": null,
+    "start_in_cooldown": false
+   },
+   "steps": [
+    {
+     "draws": [
+      0.5
+     ],
+     "expect": {
+      "cooldown_until": 110.0,
+      "draws_consumed": 1,
+      "wants": true
+     },
+     "mood": -0.2,
+     "now": 100,
+     "op": "wants_to_start"
+    },
+    {
+     "draws": [],
+     "expect": {
+      "cooldown_until": 110.0,
+      "draws_consumed": 0,
+      "wants": false
+     },
+     "mood": 1.0,
+     "now": 109.9,
+     "op": "wants_to_start"
+    },
+    {
+     "draws": [
+      0.0
+     ],
+     "expect": {
+      "cooldown_until": 115.0,
+      "draws_consumed": 1,
+      "wants": false
+     },
+     "mood": -0.21,
+     "now": 110,
+     "op": "wants_to_start"
+    }
+   ]
+  }
+ ],
+ "comment": "Shared parity vectors for the pure freeplay engine (pycozmo and cozmo-rs). Synthetic values only; no original application data. Transitions are [event_id, state, reason]; scores match within 1e-9. formula_vectors pin the scored/priority chooser formulas; activity_vectors pin the randomized activity cooldown gate.",
+ "formula_vectors": [
+  {
+   "bonus_graph": [
+    [
+     0,
+     0
+    ]
+   ],
+   "candidates": [
+    {
+     "constant_score": 1.0,
+     "id": 1
+    },
+    {
+     "constant_score": 0.95,
+     "id": 2
+    }
+   ],
+   "draws": [
+    0.0,
+    0.9
+   ],
+   "expect": {
+    "adjusted_scores": [
+     [
+      1,
+      1.0
+     ],
+     [
+      2,
+      1.04
+     ]
+    ],
+    "draws_consumed": 2,
+    "multiple_running": false,
+    "priority_winner_id": 1,
+    "raw_scores": [
+     [
+      1,
+      1.0
+     ],
+     [
+      2,
+      0.95
+     ]
+    ],
+    "winner_id": 2
+   },
+   "name": "noise_can_reorder_close_scores",
+   "now": 0
+  },
+  {
+   "bonus_graph": [
+    [
+     0,
+     0
+    ]
+   ],
+   "candidates": [
+    {
+     "constant_score": 1.0,
+     "id": 5
+    },
+    {
+     "constant_score": 1.0,
+     "id": 3
+    }
+   ],
+   "draws": [
+    0.5,
+    0.5
+   ],
+   "expect": {
+    "adjusted_scores": [
+     [
+      3,
+      1.05
+     ],
+     [
+      5,
+      1.05
+     ]
+    ],
+    "draws_consumed": 2,
+    "multiple_running": false,
+    "priority_winner_id": 5,
+    "raw_scores": [
+     [
+      5,
+      1.0
+     ],
+     [
+      3,
+      1.0
+     ]
+    ],
+    "winner_id": 3
+   },
+   "name": "tie_first_in_id_order_wins_not_input_order",
+   "now": 0
+  },
+  {
+   "bonus_graph": [
+    [
+     0,
+     0
+    ]
+   ],
+   "candidates": [
+    {
+     "base_runnable": false,
+     "constant_score": 5.0,
+     "id": 4
+    },
+    {
+     "constant_score": 5.0,
+     "cooldown_until": 20,
+     "id": 5
+    },
+    {
+     "constant_score": 0.0,
+     "id": 1
+    },
+    {
+     "constant_score": 2.0,
+     "id": 2,
+     "mood_score": -0.5
+    },
+    {
+     "constant_score": 0.5,
+     "id": 3
+    },
+    {
+     "condition_runnable": false,
+     "constant_score": 5.0,
+     "id": 6
+    }
+   ],
+   "draws": [
+    0.0
+   ],
+   "expect": {
+    "adjusted_scores": [
+     [
+      3,
+      0.5
+     ]
+    ],
+    "draws_consumed": 1,
+    "multiple_running": false,
+    "priority_winner_id": 1,
+    "raw_scores": [
+     [
+      4,
+      0.0
+     ],
+     [
+      5,
+      0.0
+     ],
+     [
+      1,
+      0.0
+     ],
+     [
+      2,
+      -0.5
+     ],
+     [
+      3,
+      0.5
+     ],
+     [
+      6,
+      0.0
+     ]
+    ],
+    "winner_id": 3
+   },
+   "name": "nonpositive_and_not_runnable_ignored_without_draw",
+   "now": 10
+  },
+  {
+   "bonus_graph": [
+    [
+     0,
+     0.3
+    ],
+    [
+     10,
+     0.1
+    ]
+   ],
+   "candidates": [
+    {
+     "accumulated_bonus": 0.5,
+     "id": 2,
+     "running": true,
+     "running_graph": [
+      [
+       0,
+       1.0
+      ],
+      [
+       10,
+       0.5
+      ],
+      [
+       20,
+       0.0
+      ]
+     ],
+     "running_score": 1.0,
+     "started_at": 0
+    },
+    {
+     "constant_score": 0.9,
+     "id": 1
+    }
+   ],
+   "draws": [
+    0.5
+   ],
+   "expect": {
+    "adjusted_scores": [
+     [
+      1,
+      0.95
+     ],
+     [
+      2,
+      0.95
+     ]
+    ],
+    "draws_consumed": 1,
+    "multiple_running": false,
+    "priority_winner_id": 2,
+    "raw_scores": [
+     [
+      2,
+      0.75
+     ],
+     [
+      1,
+      0.9
+     ]
+    ],
+    "winner_id": 1
+   },
+   "name": "running_accumulated_bonus_and_bonus_graph_tie",
+   "now": 10
+  },
+  {
+   "bonus_graph": [
+    [
+     0,
+     -0.5
+    ]
+   ],
+   "candidates": [
+    {
+     "constant_score": 0.02,
+     "id": 1,
+     "running": true,
+     "running_graph": [
+      [
+       0,
+       0.1
+      ]
+     ],
+     "started_at": 0
+    }
+   ],
+   "draws": [],
+   "expect": {
+    "adjusted_scores": [
+     [
+      1,
+      0.01
+     ]
+    ],
+    "draws_consumed": 0,
+    "multiple_running": false,
+    "priority_winner_id": 1,
+    "raw_scores": [
+     [
+      1,
+      0.002
+     ]
+    ],
+    "winner_id": 1
+   },
+   "name": "running_adjusted_score_floor",
+   "now": 5
+  },
+  {
+   "bonus_graph": [
+    [
+     0,
+     0
+    ]
+   ],
+   "candidates": [
+    {
+     "constant_score": 0.5,
+     "id": 2,
+     "running": true,
+     "started_at": 0
+    },
+    {
+     "constant_score": 0.4,
+     "id": 1
+    },
+    {
+     "constant_score": 0.7,
+     "id": 3,
+     "running": true,
+     "started_at": 0
+    }
+   ],
+   "draws": [
+    0.0
+   ],
+   "expect": {
+    "adjusted_scores": [
+     [
+      1,
+      0.4
+     ],
+     [
+      2,
+      0.6
+     ],
+     [
+      3,
+      0.8
+     ]
+    ],
+    "draws_consumed": 1,
+    "multiple_running": true,
+    "priority_winner_id": 2,
+    "raw_scores": [
+     [
+      2,
+      0.5
+     ],
+     [
+      1,
+      0.4
+     ],
+     [
+      3,
+      0.7
+     ]
+    ],
+    "winner_id": 3
+   },
+   "name": "multiple_running_is_reported",
+   "now": 0
+  },
+  {
+   "bonus_graph": [
+    [
+     0,
+     0
+    ]
+   ],
+   "candidates": [
+    {
+     "constant_score": 2.0,
+     "id": 1,
+     "last_stopped_at": 99.5,
+     "repetition_graph": [
+      [
+       0,
+       0.1
+      ],
+      [
+       10,
+       1.0
+      ]
+     ],
+     "stopped_cleanly": true
+    },
+    {
+     "constant_score": 2.0,
+     "id": 2,
+     "last_stopped_at": 99.5,
+     "repetition_graph": [
+      [
+       0,
+       0.1
+      ],
+      [
+       10,
+       1.0
+      ]
+     ]
+    },
+    {
+     "constant_score": 2.0,
+     "id": 3,
+     "last_stopped_at": 99.0,
+     "repetition_graph": [
+      [
+       0,
+       0.1
+      ],
+      [
+       10,
+       1.0
+      ]
+     ],
+     "stopped_cleanly": true
+    },
+    {
+     "constant_score": 1.0,
+     "id": 4,
+     "last_stopped_at": 99.9,
+     "repetition_graph": [
+      [
+       0,
+       0.0
+      ]
+     ],
+     "repetition_penalty_enabled": false
+    }
+   ],
+   "draws": [
+    0.0,
+    0.0,
+    0.0,
+    0.0
+   ],
+   "expect": {
+    "adjusted_scores": [
+     [
+      1,
+      2.0
+     ],
+     [
+      2,
+      0.29
+     ],
+     [
+      3,
+      0.38
+     ],
+     [
+      4,
+      1.0
+     ]
+    ],
+    "draws_consumed": 4,
+    "multiple_running": false,
+    "priority_winner_id": 1,
+    "raw_scores": [
+     [
+      1,
+      2.0
+     ],
+     [
+      2,
+      0.29
+     ],
+     [
+      3,
+      0.38
+     ],
+     [
+      4,
+      1.0
+     ]
+    ],
+    "winner_id": 1
+   },
+   "name": "repetition_graph_and_clean_stop_suppression",
+   "now": 100
+  },
+  {
+   "bonus_graph": [
+    [
+     5,
+     0.2
+    ]
+   ],
+   "candidates": [
+    {
+     "accumulated_bonus": 0.2,
+     "constant_score": 5.0,
+     "id": 1,
+     "mood_score": 0.8,
+     "running": true,
+     "running_graph": [
+      [
+       0,
+       0.0
+      ]
+     ]
+    },
+    {
+     "constant_score": 0.85,
+     "id": 2
+    }
+   ],
+   "draws": [
+    0.9
+   ],
+   "expect": {
+    "adjusted_scores": [
+     [
+      1,
+      1.3
+     ],
+     [
+      2,
+      0.94
+     ]
+    ],
+    "draws_consumed": 1,
+    "multiple_running": false,
+    "priority_winner_id": 1,
+    "raw_scores": [
+     [
+      1,
+      1.0
+     ],
+     [
+      2,
+      0.85
+     ]
+    ],
+    "winner_id": 1
+   },
+   "name": "running_never_started_has_no_penalty_and_mood_base",
+   "now": 0
+  },
+  {
+   "bonus_graph": [
+    [
+     0,
+     0.0
+    ],
+    [
+     10,
+     -0.05
+    ]
+   ],
+   "candidates": [
+    {
+     "constant_score": 1.0,
+     "id": 1,
+     "running": true,
+     "running_graph": [
+      [
+       0,
+       1.0
+      ],
+      [
+       10,
+       0.0
+      ]
+     ],
+     "running_penalty_enabled": false,
+     "started_at": 0
+    }
+   ],
+   "draws": [],
+   "expect": {
+    "adjusted_scores": [
+     [
+      1,
+      1.05
+     ]
+    ],
+    "draws_consumed": 0,
+    "multiple_running": false,
+    "priority_winner_id": 1,
+    "raw_scores": [
+     [
+      1,
+      1.0
+     ]
+    ],
+    "winner_id": 1
+   },
+   "name": "running_penalty_disabled_and_bonus_graph_clamps",
+   "now": 50
+  },
+  {
+   "bonus_graph": [
+    [
+     0,
+     0
+    ]
+   ],
+   "candidates": [
+    {
+     "constant_score": 1.0,
+     "id": 1,
+     "last_stopped_at": 99,
+     "repetition_graph": [
+      [
+       2,
+       0.2
+      ],
+      [
+       4,
+       0.6
+      ]
+     ]
+    },
+    {
+     "constant_score": 1.0,
+     "id": 2,
+     "last_stopped_at": 97,
+     "repetition_graph": [
+      [
+       2,
+       0.2
+      ],
+      [
+       4,
+       0.6
+      ]
+     ]
+    },
+    {
+     "constant_score": 1.0,
+     "id": 3,
+     "last_stopped_at": 91,
+     "repetition_graph": [
+      [
+       2,
+       0.2
+      ],
+      [
+       4,
+       0.6
+      ]
+     ]
+    }
+   ],
+   "draws": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "expect": {
+    "adjusted_scores": [
+     [
+      1,
+      0.2
+     ],
+     [
+      2,
+      0.4
+     ],
+     [
+      3,
+      0.6
+     ]
+    ],
+    "draws_consumed": 3,
+    "multiple_running": false,
+    "priority_winner_id": 1,
+    "raw_scores": [
+     [
+      1,
+      0.2
+     ],
+     [
+      2,
+      0.4
+     ],
+     [
+      3,
+      0.6
+     ]
+    ],
+    "winner_id": 3
+   },
+   "name": "graph_clamps_and_interpolates",
+   "now": 100
+  },
+  {
+   "bonus_graph": [
+    [
+     0,
+     0
+    ]
+   ],
+   "candidates": [
+    {
+     "constant_score": 0.1,
+     "id": 7
+    },
+    {
+     "constant_score": 2.0,
+     "id": 8,
+     "running": true,
+     "started_at": 0
+    },
+    {
+     "constant_score": 0.2,
+     "id": 9
+    }
+   ],
+   "draws": [
+    0.0,
+    0.0
+   ],
+   "expect": {
+    "adjusted_scores": [
+     [
+      7,
+      0.1
+     ],
+     [
+      8,
+      2.1
+     ],
+     [
+      9,
+      0.2
+     ]
+    ],
+    "draws_consumed": 2,
+    "multiple_running": false,
+    "priority_winner_id": 7,
+    "raw_scores": [
+     [
+      7,
+      0.1
+     ],
+     [
+      8,
+      2.0
+     ],
+     [
+      9,
+      0.2
+     ]
+    ],
+    "winner_id": 8
+   },
+   "name": "priority_first_runnable_beats_running_later",
+   "now": 0
+  },
+  {
+   "bonus_graph": [
+    [
+     0,
+     0
+    ]
+   ],
+   "candidates": [
+    {
+     "constant_score": 9.0,
+     "id": 1,
+     "mood_score": 0.3
+    },
+    {
+     "constant_score": 0.4,
+     "id": 2
+    },
+    {
+     "constant_score": 9.0,
+     "id": 3,
+     "mood_score": 0.5,
+     "running": true,
+     "started_at": 0
+    }
+   ],
+   "draws": [
+    0.0,
+    0.0
+   ],
+   "expect": {
+    "adjusted_scores": [
+     [
+      1,
+      0.3
+     ],
+     [
+      2,
+      0.4
+     ],
+     [
+      3,
+      0.6
+     ]
+    ],
+    "draws_consumed": 2,
+    "multiple_running": false,
+    "priority_winner_id": 1,
+    "raw_scores": [
+     [
+      1,
+      0.3
+     ],
+     [
+      2,
+      0.4
+     ],
+     [
+      3,
+      0.5
+     ]
+    ],
+    "winner_id": 3
+   },
+   "name": "mood_score_replaces_constant_running_defaults_to_base",
+   "now": 0
+  },
+  {
+   "bonus_graph": [
+    [
+     0,
+     0
+    ]
+   ],
+   "candidates": [
+    {
+     "constant_score": 0.0,
+     "id": 1
+    },
+    {
+     "constant_score": 1.0,
+     "id": 2,
+     "running": true,
+     "running_graph": [
+      [
+       0,
+       0.0
+      ]
+     ],
+     "started_at": 0
+    }
+   ],
+   "draws": [],
+   "expect": {
+    "adjusted_scores": [],
+    "draws_consumed": 0,
+    "multiple_running": false,
+    "priority_winner_id": 1,
+    "raw_scores": [
+     [
+      1,
+      0.0
+     ],
+     [
+      2,
+      0.0
+     ]
+    ],
+    "winner_id": null
+   },
+   "name": "nothing_passes_no_winner_no_draws",
+   "now": 0
+  }
+ ],
  "scenarios": [
   {
    "name": "priority_interrupt_and_cooldown_at_admission",
@@ -1202,14 +2229,14 @@
      "expect": {
       "active": 3,
       "media_blocks": true,
+      "pending": [],
       "transitions": [
        [
         2,
         "expired",
         "lower_rank_while_busy"
        ]
-      ],
-      "pending": []
+      ]
      },
      "media_busy": true,
      "now": 100,
@@ -1238,9 +2265,6 @@
    "start": 0,
    "steps": [
     {
-     "op": "background",
-     "now": 4,
-     "observation": {},
      "draws": [
       0,
       0,
@@ -1248,61 +2272,61 @@
       0
      ],
      "expect": {
-      "event_kind": "freeplay",
+      "draws_consumed": 4,
       "event_family": "exploration",
-      "draws_consumed": 4
-     }
+      "event_kind": "freeplay"
+     },
+     "now": 4,
+     "observation": {},
+     "op": "background"
     },
     {
-     "op": "reserve",
-     "now": 4,
      "expect": {
       "event_id": 1
-     }
+     },
+     "now": 4,
+     "op": "reserve"
     },
     {
-     "op": "admit",
-     "now": 4,
-     "id": 1,
      "ends_at": 5,
      "expect": {
       "active": 1
-     }
+     },
+     "id": 1,
+     "now": 4,
+     "op": "admit"
     },
     {
-     "op": "advance",
-     "now": 5,
      "expect": {
+      "active": null,
       "transitions": [
        [
         1,
         "done",
         null
        ]
-      ],
-      "active": null
-     }
+      ]
+     },
+     "now": 5,
+     "op": "advance"
     },
     {
-     "op": "change_family",
-     "now": 5,
      "expect": {
       "transitions": []
-     }
+     },
+     "now": 5,
+     "op": "change_family"
     },
     {
-     "op": "background",
-     "now": 7,
-     "observation": {},
      "draws": [
       0,
       0,
       0
      ],
      "expect": {
-      "event_kind": "freeplay",
-      "event_family": "idle",
       "draws_consumed": 3,
+      "event_family": "idle",
+      "event_kind": "freeplay",
       "scores": [
        [
         "idle",
@@ -1313,7 +2337,91 @@
         0.8
        ]
       ]
-     }
+     },
+     "now": 7,
+     "observation": {},
+     "op": "background"
+    }
+   ]
+  },
+  {
+   "config": {
+    "chooser_bonus_graph": [
+     [
+      0,
+      0.3
+     ],
+     [
+      10,
+      0.1
+     ]
+    ],
+    "repetition_graph": [
+     [
+      0,
+      0.1
+     ],
+     [
+      10,
+      1.0
+     ]
+    ],
+    "running_penalty_graph": [
+     [
+      0,
+      1.0
+     ],
+     [
+      10,
+      0.5
+     ]
+    ]
+   },
+   "name": "activity_scoring_graphs_suppression_and_bonus",
+   "start": 0,
+   "steps": [
+    {
+     "accumulated_bonuses": {
+      "idle": 0.5
+     },
+     "current_family": "idle",
+     "draws": [
+      0.0,
+      0.5
+     ],
+     "eligible": [
+      "social",
+      "idle",
+      "calm"
+     ],
+     "expect": {
+      "draws_consumed": 2,
+      "scores": [
+       [
+        "social",
+        1.2
+       ],
+       [
+        "idle",
+        0.95
+       ],
+       [
+        "calm",
+        0.49
+       ]
+      ]
+     },
+     "family_started_at": 90,
+     "last_stop": {
+      "calm": 95,
+      "social": 99.5
+     },
+     "last_stop_clean": {
+      "social": true
+     },
+     "mood": "Default",
+     "now": 100,
+     "op": "score"
     }
    ]
   }

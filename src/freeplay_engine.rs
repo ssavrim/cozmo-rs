@@ -23,6 +23,471 @@ pub const SIMPLE_MOOD_SAD_HAPPY: f64 = -0.33;
 /// Confident value below which the simple mood is Sad.
 pub const SIMPLE_MOOD_SAD_CONFIDENT: f64 = -0.29;
 
+/// Proven chooser noise span: a non-running candidate adds `draw * 0.1`.
+pub const CHOOSER_NOISE_SPAN: f64 = 0.1;
+/// Proven chooser running bonus constant added to the running candidate.
+pub const CHOOSER_RUNNING_BONUS_CONST: f64 = 0.1;
+/// Proven chooser floor for the running candidate's adjusted score.
+pub const CHOOSER_RUNNING_SCORE_MIN: f64 = 0.01;
+/// Repetition penalty suppression window after a clean stop, in seconds.
+pub const REPETITION_SUPPRESSION_SECONDS: f64 = 1.0;
+
+/// Piecewise-linear graph over time, the shape of every bonus and penalty.
+///
+/// Points are `(seconds, value)` pairs with strictly increasing seconds,
+/// injected by the caller: the original graph points are unknown
+/// configuration and are never invented here. Evaluation clamps to the end
+/// values outside the point range and interpolates linearly between points.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ScoreGraph {
+    points: Vec<(f64, f64)>,
+}
+
+impl ScoreGraph {
+    /// Build a graph from points, validating finiteness and ordering.
+    pub fn new(points: Vec<(f64, f64)>) -> Result<Self> {
+        let graph = Self { points };
+        graph.validate()?;
+        Ok(graph)
+    }
+
+    /// The `(seconds, value)` points, seconds strictly increasing.
+    pub fn points(&self) -> &[(f64, f64)] {
+        &self.points
+    }
+
+    /// A graph worth `value` at every time. A non-finite value is
+    /// rejected when the graph is used for scoring.
+    pub fn constant(value: f64) -> Self {
+        Self {
+            points: vec![(0., value)],
+        }
+    }
+
+    fn validate(&self) -> Result<()> {
+        if self.points.is_empty()
+            || self
+                .points
+                .iter()
+                .any(|(x, y)| !x.is_finite() || !y.is_finite())
+            || self.points.windows(2).any(|pair| pair[0].0 >= pair[1].0)
+        {
+            return Err(Error::Invalid("score graph points"));
+        }
+        Ok(())
+    }
+
+    /// Graph value at `seconds`, clamped to the end points.
+    pub fn evaluate(&self, seconds: f64) -> f64 {
+        let points = &self.points;
+        if points.is_empty() {
+            return 1.;
+        }
+        if seconds <= points[0].0 {
+            return points[0].1;
+        }
+        if seconds >= points[points.len() - 1].0 {
+            return points[points.len() - 1].1;
+        }
+        for pair in points.windows(2) {
+            let (x0, y0) = pair[0];
+            let (x1, y1) = pair[1];
+            if seconds <= x1 {
+                return y0 + (y1 - y0) * ((seconds - x0) / (x1 - x0));
+            }
+        }
+        points[points.len() - 1].1
+    }
+}
+
+/// One behavior as the choosers see it; all values are caller-injected.
+///
+/// `mood_score` is the combined mood-scorer score when the behavior has
+/// mood scorers, else `None` and `constant_score` is the base score.
+/// `running_score` defaults to the base score. `accumulated_bonus` is fed
+/// by the caller while acting and reset on every action-state change.
+/// `stopped_cleanly` arms the 1 s repetition-penalty suppression window
+/// after a stop without an immediate penalty.
+#[derive(Debug, Clone, PartialEq)]
+pub struct BehaviorCandidate {
+    /// Ordered-map key; the scored chooser iterates ascending ids.
+    pub id: i64,
+    /// Caller label, for journaling.
+    pub name: String,
+    /// Base score when the behavior has no mood scorers.
+    pub constant_score: f64,
+    /// Combined mood-scorer score, when mood scorers exist.
+    pub mood_score: Option<f64>,
+    /// Running base score; `None` defaults to the base score.
+    pub running_score: Option<f64>,
+    /// Bonus accumulated while acting.
+    pub accumulated_bonus: f64,
+    /// Whether this behavior is currently running.
+    pub running: bool,
+    /// Whether the base runnable condition holds.
+    pub base_runnable: bool,
+    /// Whether the behavior's own condition holds.
+    pub condition_runnable: bool,
+    /// Last start time, for the running duration.
+    pub started_at: Option<f64>,
+    /// Last stop time, for the repetition penalty.
+    pub last_stopped_at: Option<f64>,
+    /// Whether the last stop was clean (arms the suppression window).
+    pub stopped_cleanly: bool,
+    /// Whether the repetition penalty graph applies.
+    pub repetition_penalty_enabled: bool,
+    /// Whether the running penalty graph applies.
+    pub running_penalty_enabled: bool,
+    /// Repetition penalty over seconds since the last stop.
+    pub repetition_graph: ScoreGraph,
+    /// Running penalty over the running duration.
+    pub running_graph: ScoreGraph,
+    /// Behavior cooldown deadline; runnable only at or after it.
+    pub cooldown_until: Option<f64>,
+}
+
+impl BehaviorCandidate {
+    /// A runnable, not-running candidate with unit penalty graphs.
+    pub fn new(id: i64) -> Self {
+        Self {
+            id,
+            name: String::new(),
+            constant_score: 0.,
+            mood_score: None,
+            running_score: None,
+            accumulated_bonus: 0.,
+            running: false,
+            base_runnable: true,
+            condition_runnable: true,
+            started_at: None,
+            last_stopped_at: None,
+            stopped_cleanly: false,
+            repetition_penalty_enabled: true,
+            running_penalty_enabled: true,
+            repetition_graph: ScoreGraph::constant(1.),
+            running_graph: ScoreGraph::constant(1.),
+            cooldown_until: None,
+        }
+    }
+
+    /// Mood-scorer score when present, else the configured constant.
+    pub fn base_score(&self) -> f64 {
+        self.mood_score.unwrap_or(self.constant_score)
+    }
+
+    /// Base and own condition hold, and any behavior cooldown elapsed.
+    pub fn is_runnable(&self, now: f64) -> bool {
+        self.base_runnable
+            && self.condition_runnable
+            && self.cooldown_until.is_none_or(|until| now >= until)
+    }
+}
+
+/// Raw behavior score, before the chooser adjustment.
+///
+/// Running: `(running score + accumulated bonus)` times the running
+/// penalty graph over the running duration when enabled (1.0 if never
+/// started). Not running: 0 when not runnable, else the base score times
+/// the repetition penalty graph over the time since the last stop when
+/// enabled, suppressed during the first second after a clean stop.
+pub fn evaluate_behavior_score(candidate: &BehaviorCandidate, now: f64) -> Result<f64> {
+    if !now.is_finite() {
+        return Err(Error::Invalid("now"));
+    }
+    for value in [
+        Some(candidate.constant_score),
+        candidate.mood_score,
+        candidate.running_score,
+        Some(candidate.accumulated_bonus),
+    ]
+    .into_iter()
+    .flatten()
+    {
+        if !value.is_finite() {
+            return Err(Error::Invalid("candidate scores must be finite"));
+        }
+    }
+    if candidate.running {
+        let base = candidate
+            .running_score
+            .unwrap_or_else(|| candidate.base_score());
+        let mut score = base + candidate.accumulated_bonus;
+        if candidate.running_penalty_enabled {
+            if let Some(started) = candidate.started_at {
+                score *= candidate.running_graph.evaluate((now - started).max(0.));
+            }
+        }
+        return Ok(score);
+    }
+    if !candidate.is_runnable(now) {
+        return Ok(0.);
+    }
+    let mut score = candidate.base_score();
+    if candidate.repetition_penalty_enabled {
+        if let Some(stopped) = candidate.last_stopped_at {
+            let age = (now - stopped).max(0.);
+            if !(candidate.stopped_cleanly && age < REPETITION_SUPPRESSION_SECONDS) {
+                score *= candidate.repetition_graph.evaluate(age);
+            }
+        }
+    }
+    Ok(score)
+}
+
+/// Scored-chooser result: winner, adjusted scores in id order, draws.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ChooserDecision {
+    /// Winning behavior id, or `None` when nothing passed the filter.
+    pub winner_id: Option<i64>,
+    /// Adjusted scores of passing candidates, ascending id order.
+    pub adjusted_scores: Vec<(i64, f64)>,
+    /// Uniform draws consumed (one per passing non-running candidate).
+    pub draws_consumed: usize,
+    /// More than one running candidate passed the score filter.
+    pub multiple_running: bool,
+}
+
+/// Scored chooser over candidates ordered by ascending id.
+///
+/// A raw score `<= 0` is ignored and consumes no draw. The running
+/// candidate scores `max(raw + bonus_graph(duration) + 0.1, 0.01)` and
+/// consumes no draw; every other passing candidate scores
+/// `raw + draw * 0.1` with one uniform draw in `[0, 1)`, consumed in id
+/// order. The winner is the strict argmax: the first candidate wins ties,
+/// and there is no winner when nothing passes. More than one running
+/// candidate passing the filter is reported, not hidden.
+pub fn choose_scored_behavior(
+    candidates: &[BehaviorCandidate],
+    now: f64,
+    bonus_graph: &ScoreGraph,
+    draws: &[f64],
+) -> Result<ChooserDecision> {
+    check_draws(draws)?;
+    bonus_graph.validate()?;
+    let mut ordered: Vec<&BehaviorCandidate> = candidates.iter().collect();
+    ordered.sort_by_key(|candidate| candidate.id);
+    if ordered.windows(2).any(|pair| pair[0].id == pair[1].id) {
+        return Err(Error::Invalid("behavior ids must be unique"));
+    }
+    let mut adjusted_scores = Vec::new();
+    let mut consumed = 0;
+    let mut running_passing = 0;
+    let mut winner_id = None;
+    let mut best: Option<f64> = None;
+    for candidate in ordered {
+        let raw = evaluate_behavior_score(candidate, now)?;
+        if raw <= 0. {
+            continue;
+        }
+        let score = if candidate.running {
+            running_passing += 1;
+            let duration = candidate
+                .started_at
+                .map_or(0., |started| (now - started).max(0.));
+            (raw + bonus_graph.evaluate(duration) + CHOOSER_RUNNING_BONUS_CONST)
+                .max(CHOOSER_RUNNING_SCORE_MIN)
+        } else {
+            if consumed >= draws.len() {
+                return Err(Error::Invalid("not enough draws for the scored chooser"));
+            }
+            let score = raw + draws[consumed] * CHOOSER_NOISE_SPAN;
+            consumed += 1;
+            score
+        };
+        adjusted_scores.push((candidate.id, score));
+        if best.is_none_or(|best| score > best) {
+            best = Some(score);
+            winner_id = Some(candidate.id);
+        }
+    }
+    Ok(ChooserDecision {
+        winner_id,
+        adjusted_scores,
+        draws_consumed: consumed,
+        multiple_running: running_passing > 1,
+    })
+}
+
+/// Strict-priority chooser: the first candidate in list order that is
+/// running or runnable wins; list order is the priority. No draws.
+pub fn choose_priority_behavior(candidates: &[BehaviorCandidate], now: f64) -> Option<i64> {
+    candidates
+        .iter()
+        .find(|candidate| candidate.running || candidate.is_runnable(now))
+        .map(|candidate| candidate.id)
+}
+
+/// Activity strategy parameters, all caller-injected.
+///
+/// The cooldown is `cooldown_base_seconds` plus a uniform draw times
+/// `cooldown_span_seconds`; `mood_threshold` is the minimum mood value to
+/// start; `can_finish_after_seconds` / `must_finish_after_seconds` bound a
+/// run; `start_in_cooldown` arms the cooldown at creation.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ActivitySpec {
+    /// Fixed part of the randomized activity cooldown.
+    pub cooldown_base_seconds: f64,
+    /// Random span of the activity cooldown, scaled by one draw.
+    pub cooldown_span_seconds: f64,
+    /// Minimum mood value to start.
+    pub mood_threshold: f64,
+    /// Run duration after which the activity may finish.
+    pub can_finish_after_seconds: f64,
+    /// Run duration after which the activity must finish.
+    pub must_finish_after_seconds: f64,
+    /// Arm the cooldown at gate creation (consumes one draw).
+    pub start_in_cooldown: bool,
+}
+
+impl Default for ActivitySpec {
+    fn default() -> Self {
+        Self {
+            cooldown_base_seconds: 0.,
+            cooldown_span_seconds: 0.,
+            mood_threshold: f64::NEG_INFINITY,
+            can_finish_after_seconds: 0.,
+            must_finish_after_seconds: f64::INFINITY,
+            start_in_cooldown: false,
+        }
+    }
+}
+
+impl ActivitySpec {
+    fn validate(&self) -> Result<()> {
+        for value in [
+            self.cooldown_base_seconds,
+            self.cooldown_span_seconds,
+            self.can_finish_after_seconds,
+        ] {
+            if !value.is_finite() || value < 0. {
+                return Err(Error::Invalid("activity spec duration"));
+            }
+        }
+        if self.mood_threshold.is_nan() || self.must_finish_after_seconds.is_nan() {
+            return Err(Error::Invalid("activity thresholds"));
+        }
+        if self.must_finish_after_seconds < self.can_finish_after_seconds {
+            return Err(Error::Invalid("must_finish must not precede can_finish"));
+        }
+        Ok(())
+    }
+}
+
+/// Explicit-state activity cooldown and run-duration gate.
+///
+/// `wants_to_start` is the decision point: before the cooldown deadline it
+/// returns `false` and consumes no draw; at or after the deadline it
+/// re-draws the next cooldown (`now + base + draw * span`, one draw) and
+/// returns whether the mood reaches the threshold. Calling it therefore
+/// commits the next cooldown whether or not the caller then starts, which
+/// is what breaks regular restart cycles. `start`/`finish` only track the
+/// run for the can/must-finish durations.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ActivityGate {
+    spec: ActivitySpec,
+    cooldown_until: Option<f64>,
+    started_at: Option<f64>,
+    draws_consumed: usize,
+}
+
+impl ActivityGate {
+    /// Create a gate; `start_in_cooldown` consumes exactly one draw.
+    pub fn new(now: f64, spec: ActivitySpec, draws: &[f64]) -> Result<Self> {
+        if !now.is_finite() {
+            return Err(Error::Invalid("now"));
+        }
+        spec.validate()?;
+        check_draws(draws)?;
+        let mut gate = Self {
+            spec,
+            cooldown_until: None,
+            started_at: None,
+            draws_consumed: 0,
+        };
+        if gate.spec.start_in_cooldown {
+            let cooldown = gate.draw_cooldown(draws)?;
+            gate.cooldown_until = Some(now + cooldown);
+        }
+        Ok(gate)
+    }
+
+    fn draw_cooldown(&mut self, draws: &[f64]) -> Result<f64> {
+        if draws.is_empty() {
+            return Err(Error::Invalid("an activity cooldown draw is required"));
+        }
+        self.draws_consumed += 1;
+        Ok(self.spec.cooldown_base_seconds + draws[0] * self.spec.cooldown_span_seconds)
+    }
+
+    /// The spec this gate was created with.
+    pub fn spec(&self) -> &ActivitySpec {
+        &self.spec
+    }
+
+    /// Current cooldown deadline, if one has been drawn.
+    pub fn cooldown_until(&self) -> Option<f64> {
+        self.cooldown_until
+    }
+
+    /// Current run start, if running.
+    pub fn started_at(&self) -> Option<f64> {
+        self.started_at
+    }
+
+    /// Total draws this gate has consumed.
+    pub fn draws_consumed(&self) -> usize {
+        self.draws_consumed
+    }
+
+    /// `(wants, draws consumed)`; re-draws the cooldown at expiry.
+    pub fn wants_to_start(&mut self, now: f64, mood: f64, draws: &[f64]) -> Result<(bool, usize)> {
+        if !now.is_finite() || !mood.is_finite() {
+            return Err(Error::Invalid("now and mood"));
+        }
+        check_draws(draws)?;
+        if self.cooldown_until.is_some_and(|until| now < until) {
+            return Ok((false, 0));
+        }
+        let before = self.draws_consumed;
+        let cooldown = self.draw_cooldown(draws)?;
+        self.cooldown_until = Some(now + cooldown);
+        Ok((
+            mood >= self.spec.mood_threshold,
+            self.draws_consumed - before,
+        ))
+    }
+
+    /// Record a run start for the can/must-finish durations.
+    pub fn start(&mut self, now: f64) -> Result<()> {
+        if !now.is_finite() {
+            return Err(Error::Invalid("now"));
+        }
+        self.started_at = Some(now);
+        Ok(())
+    }
+
+    /// Record a run end.
+    pub fn finish(&mut self, now: f64) -> Result<()> {
+        if !now.is_finite() {
+            return Err(Error::Invalid("now"));
+        }
+        self.started_at = None;
+        Ok(())
+    }
+
+    /// Whether the current run reached its can-finish duration.
+    pub fn can_finish(&self, now: f64) -> bool {
+        self.started_at
+            .is_some_and(|started| now - started >= self.spec.can_finish_after_seconds)
+    }
+
+    /// Whether the current run reached its must-finish duration.
+    pub fn must_finish(&self, now: f64) -> bool {
+        self.started_at
+            .is_some_and(|started| now - started >= self.spec.must_finish_after_seconds)
+    }
+}
+
 const BRACKETS: [&str; 4] = ["Full", "Normal", "Warning", "Critical"];
 const LOW_BRACKETS: [&str; 2] = ["Warning", "Critical"];
 const ROUTES: [&str; 4] = ["alone", "face", "cube", "both"];
@@ -127,8 +592,6 @@ pub struct FreeplayConfig {
     pub freeplay_interval_span_seconds: f64,
     /// Rest period recorded in the cooldown ledger when a family ends.
     pub family_rest_seconds: f64,
-    /// Largest noise added to a non-running family's score.
-    pub score_noise: f64,
     /// Repetition factor immediately after a family stops.
     pub repetition_floor: f64,
     /// Seconds for the repetition factor to recover to 1.
@@ -139,10 +602,16 @@ pub struct FreeplayConfig {
     pub running_bonus_max: f64,
     /// Seconds for the running bonus to decay to 0.
     pub running_bonus_window_seconds: f64,
-    /// Constant added to the running family's score.
-    pub running_bonus_const: f64,
-    /// Smallest score of the running family.
-    pub running_score_min: f64,
+    /// Injected repetition penalty graph; `None` derives a synthetic
+    /// two-point graph from the scalar fields. The original graph points
+    /// are unknown configuration and are never shipped as defaults.
+    pub repetition_graph: Option<ScoreGraph>,
+    /// Injected running penalty graph; `None` derives a synthetic graph
+    /// per family from `running_floor` and its maximum duration.
+    pub running_penalty_graph: Option<ScoreGraph>,
+    /// Injected chooser bonus graph over the running duration; `None`
+    /// derives a synthetic graph from the running-bonus scalar fields.
+    pub chooser_bonus_graph: Option<ScoreGraph>,
     /// Activity families available to scoring.
     pub families: Vec<ActivityFamily>,
 }
@@ -169,14 +638,14 @@ impl Default for FreeplayConfig {
             freeplay_interval_min_seconds: 3.,
             freeplay_interval_span_seconds: 3.,
             family_rest_seconds: 6.,
-            score_noise: 0.1,
             repetition_floor: 0.12,
             repetition_window_seconds: 45.,
             running_floor: 0.1,
             running_bonus_max: 0.2,
             running_bonus_window_seconds: 12.,
-            running_bonus_const: 0.1,
-            running_score_min: 0.01,
+            repetition_graph: None,
+            running_penalty_graph: None,
+            chooser_bonus_graph: None,
             families: default_families(),
         }
     }
@@ -199,6 +668,16 @@ impl FreeplayConfig {
             if !value.is_finite() || value <= 0. {
                 return Err(Error::Invalid("freeplay config duration"));
             }
+        }
+        for graph in [
+            &self.repetition_graph,
+            &self.running_penalty_graph,
+            &self.chooser_bonus_graph,
+        ]
+        .into_iter()
+        .flatten()
+        {
+            graph.validate()?;
         }
         let mut ids: Vec<&str> = self.families.iter().map(|f| f.id.as_str()).collect();
         ids.sort_unstable();
@@ -396,14 +875,67 @@ pub struct ScoringContext {
     pub family_started_at: Option<f64>,
     /// Last stop time per family, for the repetition penalty.
     pub last_stop: BTreeMap<String, f64>,
+    /// Whether each family's last stop was clean (suppression window).
+    pub last_stop_clean: BTreeMap<String, bool>,
+    /// Accumulated acting bonus per family (running family only).
+    pub accumulated_bonuses: BTreeMap<String, f64>,
     /// Simple mood classification ("Happy", "Sad" or "Default").
     pub mood: String,
 }
 
-/// Score eligible families. One draw is consumed per eligible non-running
-/// family with a positive base score, in configuration order; the running
-/// family consumes none. Returns scores sorted best first (configuration
-/// order breaks ties) and the number of draws consumed.
+fn repetition_factor(
+    config: &FreeplayConfig,
+    family_id: &str,
+    now: f64,
+    last_stop: &BTreeMap<String, f64>,
+    last_stop_clean: &BTreeMap<String, bool>,
+) -> f64 {
+    // Repetition graph value, suppressed 1 s after a clean stop.
+    let Some(stopped) = last_stop.get(family_id) else {
+        return 1.;
+    };
+    let age = (now - stopped).max(0.);
+    if last_stop_clean.get(family_id).copied().unwrap_or(false)
+        && age < REPETITION_SUPPRESSION_SECONDS
+    {
+        return 1.;
+    }
+    match &config.repetition_graph {
+        Some(graph) => graph.evaluate(age),
+        None => ScoreGraph {
+            points: vec![
+                (0., config.repetition_floor),
+                (config.repetition_window_seconds, 1.),
+            ],
+        }
+        .evaluate(age),
+    }
+}
+
+fn family_draw_needed(
+    config: &FreeplayConfig,
+    family: &ActivityFamily,
+    now: f64,
+    last_stop: &BTreeMap<String, f64>,
+    last_stop_clean: &BTreeMap<String, bool>,
+    mood: &str,
+) -> bool {
+    // Whether a non-running family passes the raw score > 0 filter.
+    family.flat_score
+        * mood_factor(&family.id, mood)
+        * repetition_factor(config, &family.id, now, last_stop, last_stop_clean)
+        > 0.
+}
+
+/// Score eligible families with the chooser formulas. Configuration order
+/// is the ordered candidate order and breaks ties. A raw score `<= 0` is
+/// ignored and consumes no draw; the running family scores
+/// `max((base + accumulated bonus) * running graph + bonus graph + 0.1,
+/// 0.01)` and consumes no draw; every other passing family consumes one
+/// draw in configuration order and adds `draw * 0.1`. The
+/// repetition penalty is the repetition graph over the time since the
+/// last stop, suppressed during the first second after a clean stop.
+/// Returns scores sorted best first and the number of draws consumed.
 pub fn score_activities(
     config: &FreeplayConfig,
     context: &ScoringContext,
@@ -416,48 +948,72 @@ pub fn score_activities(
     let last_stop = &context.last_stop;
     let mood = context.mood.as_str();
     check_draws(draws)?;
+    for graph in [
+        &config.repetition_graph,
+        &config.running_penalty_graph,
+        &config.chooser_bonus_graph,
+    ]
+    .into_iter()
+    .flatten()
+    {
+        graph.validate()?;
+    }
     let mut scored: Vec<(usize, String, f64)> = Vec::new();
     let mut consumed = 0;
     for (index, family) in config.families.iter().enumerate() {
         if !eligible.iter().any(|name| name == &family.id) {
             continue;
         }
-        let mut base = family.flat_score * mood_factor(&family.id, mood);
-        if base <= 0. {
-            continue;
-        }
-        let score = if current_family == Some(family.id.as_str()) {
-            match family_started_at {
-                Some(started) => {
-                    let age = (now - started).max(0.);
-                    let span = family.max_seconds.max(1e-9);
-                    let running = 1. - (1. - config.running_floor) * (age / span).min(1.);
-                    let bonus = config.running_bonus_max
-                        * (1. - (age / config.running_bonus_window_seconds).min(1.));
-                    (base * running + bonus + config.running_bonus_const)
-                        .max(config.running_score_min)
-                }
-                None => {
-                    if consumed >= draws.len() {
-                        return Err(Error::Invalid("not enough draws for scoring"));
+        let base = family.flat_score * mood_factor(&family.id, mood);
+        let is_current = current_family == Some(family.id.as_str());
+        let score = if is_current {
+            let age = family_started_at.map_or(0., |started| (now - started).max(0.));
+            // Never started: unit running penalty, bonus graph at 0.
+            let running_factor = if family_started_at.is_none() {
+                1.
+            } else {
+                match &config.running_penalty_graph {
+                    Some(graph) => graph.evaluate(age),
+                    None => ScoreGraph {
+                        points: vec![
+                            (0., 1.),
+                            (family.max_seconds.max(1e-9), config.running_floor),
+                        ],
                     }
-                    let score = base + draws[consumed] * config.score_noise;
-                    consumed += 1;
-                    score
+                    .evaluate(age),
                 }
+            };
+            let bonus = context
+                .accumulated_bonuses
+                .get(&family.id)
+                .copied()
+                .unwrap_or(0.);
+            let raw = (base + bonus) * running_factor;
+            if raw.partial_cmp(&0.) != Some(std::cmp::Ordering::Greater) {
+                continue;
             }
+            let bonus_value = match &config.chooser_bonus_graph {
+                Some(graph) => graph.evaluate(age),
+                None => ScoreGraph {
+                    points: vec![
+                        (0., config.running_bonus_max),
+                        (config.running_bonus_window_seconds, 0.),
+                    ],
+                }
+                .evaluate(age),
+            };
+            (raw + bonus_value + CHOOSER_RUNNING_BONUS_CONST).max(CHOOSER_RUNNING_SCORE_MIN)
         } else {
-            if let Some(stopped) = last_stop.get(&family.id) {
-                let age = (now - stopped).max(0.);
-                let factor = config.repetition_floor
-                    + (1. - config.repetition_floor)
-                        * (age / config.repetition_window_seconds).min(1.);
-                base *= factor;
+            let raw = base
+                * repetition_factor(config, &family.id, now, last_stop, &context.last_stop_clean);
+            if raw.partial_cmp(&0.) != Some(std::cmp::Ordering::Greater) {
+                // Also skips NaN, matching draw prevalidation.
+                continue;
             }
             if consumed >= draws.len() {
-                return Err(Error::Invalid("not enough draws for scoring"));
+                return Err(Error::Invalid("not enough draws for activity scoring"));
             }
-            let score = base + draws[consumed] * config.score_noise;
+            let score = raw + draws[consumed] * CHOOSER_NOISE_SPAN;
             consumed += 1;
             score
         };
@@ -498,6 +1054,8 @@ pub struct FreeplayEngine {
     current_family: Option<String>,
     family_started_at: Option<f64>,
     family_last_stop: BTreeMap<String, f64>,
+    family_stop_clean: BTreeMap<String, bool>,
+    running_bonus: f64,
     excluded_family: Option<String>,
     undelivered: Vec<Transition>,
     inflight: Option<Vec<Transition>>,
@@ -529,6 +1087,8 @@ impl FreeplayEngine {
             current_family: None,
             family_started_at: None,
             family_last_stop: BTreeMap::new(),
+            family_stop_clean: BTreeMap::new(),
+            running_bonus: 0.,
             excluded_family: None,
             undelivered: Vec::new(),
             inflight: None,
@@ -559,6 +1119,8 @@ impl FreeplayEngine {
         self.current_family = None;
         self.family_started_at = None;
         self.family_last_stop.clear();
+        self.family_stop_clean.clear();
+        self.running_bonus = 0.;
         self.excluded_family = None;
         self.undelivered.clear();
         self.inflight = None;
@@ -602,6 +1164,27 @@ impl FreeplayEngine {
         self.current_family.as_deref()
     }
 
+    /// Bonus accumulated while acting; reset at admit/family end.
+    pub fn running_bonus(&self) -> f64 {
+        self.running_bonus
+    }
+
+    /// Feed the running family's accumulated score bonus. The caller
+    /// decides when acting earns bonus; the engine accumulates it while
+    /// the family acts, lets it influence the next family choice, and
+    /// resets it when a new action is admitted or the family ends, so it
+    /// never leaks into another action or family.
+    pub fn increase_score_while_acting(&mut self, amount: f64) -> Result<()> {
+        if !amount.is_finite() {
+            return Err(Error::Invalid("amount"));
+        }
+        if self.current_family.is_none() {
+            return Err(Error::Invalid("no running family"));
+        }
+        self.running_bonus += amount;
+        Ok(())
+    }
+
     fn tick(&mut self, now: f64) -> Result<()> {
         if !now.is_finite() {
             return Err(Error::Invalid("now"));
@@ -628,13 +1211,17 @@ impl FreeplayEngine {
         });
     }
 
-    fn end_family(&mut self, now: f64, family: Option<&str>) {
+    fn end_family(&mut self, now: f64, family: Option<&str>, clean: bool) {
         let target = match family {
             Some(name) => Some(name.to_string()),
             None => self.current_family.clone(),
         };
         let Some(target) = target else { return };
         self.family_last_stop.insert(target.clone(), now);
+        self.family_stop_clean.insert(target.clone(), clean);
+        if self.current_family.as_deref() == Some(target.as_str()) {
+            self.running_bonus = 0.;
+        }
         self.cooldowns.insert(
             format!("family:{target}"),
             now + self.config.family_rest_seconds,
@@ -657,7 +1244,7 @@ impl FreeplayEngine {
             self.next_fallback = now + self.config.fallback_retry_seconds;
         }
         if let Some(family) = event.family.clone() {
-            self.end_family(now, Some(&family));
+            self.end_family(now, Some(&family), false);
         }
     }
 
@@ -834,7 +1421,7 @@ impl FreeplayEngine {
                 if event.family.is_some()
                     && event.family.as_deref() == self.current_family.as_deref()
                 {
-                    self.end_family(now, None);
+                    self.end_family(now, None, false);
                 }
             } else {
                 index += 1;
@@ -1055,6 +1642,9 @@ impl FreeplayEngine {
         let situation = event.situation.clone();
         let kind = event.kind.clone();
         Self::transition(&mut transitions, &mut event, "admitted", None);
+        // A new action starts with no accumulated bonus; the previous
+        // action's bonus already influenced the choice to continue.
+        self.running_bonus = 0.;
         self.active = Some(event.clone());
         // A newly admitted clip starts its own watchdog episode, even if the
         // previous one timed out while media stayed busy.
@@ -1063,13 +1653,13 @@ impl FreeplayEngine {
         match family {
             Some(family) => {
                 if self.current_family.as_deref() != Some(family.as_str()) {
-                    self.end_family(now, None);
+                    self.end_family(now, None, false);
                     self.current_family = Some(family);
                     self.family_started_at = Some(now);
                     self.excluded_family = None;
                 }
             }
-            None => self.end_family(now, None),
+            None => self.end_family(now, None, false),
         }
         if situation == "bored" && now - self.last_interaction >= self.config.bored_alone_seconds {
             self.boredom = self.boredom.max(1);
@@ -1103,7 +1693,7 @@ impl FreeplayEngine {
         );
         self.last_expression = now;
         if reason.is_some() {
-            self.end_family(now, None);
+            self.end_family(now, None, false);
         }
         if event.family.is_none() {
             self.next_freeplay = now;
@@ -1133,7 +1723,7 @@ impl FreeplayEngine {
             let mut event = self.pending.remove(0);
             self.refuse(&mut transitions, &mut event, now, reason);
         }
-        self.end_family(now, None);
+        self.end_family(now, None, false);
         Ok(Decision {
             transitions,
             ..Decision::default()
@@ -1144,7 +1734,7 @@ impl FreeplayEngine {
     pub fn change_family(&mut self, now: f64) -> Result<Decision> {
         self.tick(now)?;
         self.excluded_family = self.current_family.clone();
-        self.end_family(now, None);
+        self.end_family(now, None, true);
         Ok(Decision::default())
     }
 
@@ -1170,6 +1760,20 @@ impl FreeplayEngine {
             transitions,
             ..Decision::default()
         })
+    }
+
+    fn family_completed(&self, now: f64) -> bool {
+        // Whether the current family reached its maximum duration.
+        let (Some(current), Some(started)) = (&self.current_family, self.family_started_at) else {
+            return false;
+        };
+        let spec = self
+            .config
+            .families
+            .iter()
+            .find(|family| &family.id == current)
+            .unwrap();
+        now - started >= spec.max_seconds.min(60.)
     }
 
     fn eligible_families(&self, observation: &Observation, now: f64) -> Result<Vec<String>> {
@@ -1418,6 +2022,16 @@ impl FreeplayEngine {
             } else {
                 current.as_deref()
             };
+            // A family ending now stops at `now`: account for its fresh
+            // repetition penalty when counting the draws scoring will use.
+            let mut stops_after = self.family_last_stop.clone();
+            let mut clean_after = self.family_stop_clean.clone();
+            if end_current {
+                if let Some(current_name) = &current {
+                    stops_after.insert(current_name.clone(), now);
+                    clean_after.insert(current_name.clone(), self.family_completed(now));
+                }
+            }
             needed += self
                 .config
                 .families
@@ -1425,7 +2039,14 @@ impl FreeplayEngine {
                 .filter(|family| {
                     eligible_after.iter().any(|name| name == &family.id)
                         && Some(family.id.as_str()) != running
-                        && family.flat_score > 0.
+                        && family_draw_needed(
+                            &self.config,
+                            family,
+                            now,
+                            &stops_after,
+                            &clean_after,
+                            mood,
+                        )
                 })
                 .count();
         }
@@ -1433,7 +2054,8 @@ impl FreeplayEngine {
             return Err(Error::Invalid("not enough draws for freeplay opportunity"));
         }
         if end_current {
-            self.end_family(now, None);
+            let clean = self.family_completed(now);
+            self.end_family(now, None, clean);
             eligible = self.eligible_families(observation, now)?;
             critical_winner = critical_after;
         }
@@ -1467,6 +2089,12 @@ impl FreeplayEngine {
                 current_family: self.current_family.clone(),
                 family_started_at: self.family_started_at,
                 last_stop: self.family_last_stop.clone(),
+                last_stop_clean: self.family_stop_clean.clone(),
+                accumulated_bonuses: self
+                    .current_family
+                    .clone()
+                    .map(|family| BTreeMap::from([(family, self.running_bonus)]))
+                    .unwrap_or_default(),
                 mood: mood.into(),
             },
             &draws[1..],

@@ -66,3 +66,9 @@ None of these images shows a person or a place.
 | `lbph_descriptor.bin` | Its LBPH histogram: 16384 little-endian `f32`. | Reference: OpenCV | `resources_vision.rs` |
 | `lbph_flat.png` | An image made of flat areas. | Synthetic | `resources_vision.rs` |
 | `lbph_flat_descriptor.bin` | Its LBPH histogram, in the same format. | Reference: OpenCV | `resources_vision.rs` |
+
+### Freeplay engine
+
+| File | Content | Origin | Read by |
+| --- | --- | --- | --- |
+| `freeplay_engine_vectors.json` | Shared parity vectors for the pure freeplay engine: scheduler scenarios, chooser formula cases and activity-cooldown cases. Byte-for-byte the same file as `pycozmo/tests/freeplay_engine_vectors.json` in PyCozmo. | Hand-written synthetic values, expected scores computed from the documented formulas; no original application data | `freeplay_engine.rs` |

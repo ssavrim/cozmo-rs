@@ -1,8 +1,9 @@
 //! Shared parity vectors for the pure freeplay engine (same file as PyCozmo).
 
 use cozmo::freeplay_engine::{
-    Decision, EventInput, FreeplayConfig, FreeplayEngine, Observation, ScoringContext,
-    score_activities, simple_mood,
+    ActivityGate, ActivitySpec, BehaviorCandidate, Decision, EventInput, FreeplayConfig,
+    FreeplayEngine, Observation, ScoreGraph, ScoringContext, choose_priority_behavior,
+    choose_scored_behavior, evaluate_behavior_score, score_activities, simple_mood,
 };
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -25,11 +26,26 @@ fn config(step: &Value) -> FreeplayConfig {
             match key.as_str() {
                 "queue_capacity" => config.queue_capacity = value.as_u64().unwrap() as usize,
                 "freeplay_first_delay_seconds" => config.freeplay_first_delay_seconds = num(value),
+                "repetition_graph" => config.repetition_graph = Some(graph(value)),
+                "running_penalty_graph" => config.running_penalty_graph = Some(graph(value)),
+                "chooser_bonus_graph" => config.chooser_bonus_graph = Some(graph(value)),
                 other => panic!("unsupported config override {other}"),
             }
         }
     }
     config
+}
+
+fn graph(value: &Value) -> ScoreGraph {
+    ScoreGraph::new(
+        value
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|point| (num(&point[0]), num(&point[1])))
+            .collect(),
+    )
+    .unwrap()
 }
 
 fn event_input(value: &Value) -> EventInput {
@@ -235,6 +251,18 @@ fn shared_vectors() {
                             last_stop.insert(family.clone(), num(at));
                         }
                     }
+                    let mut last_stop_clean = BTreeMap::new();
+                    if let Some(flags) = step["last_stop_clean"].as_object() {
+                        for (family, clean) in flags {
+                            last_stop_clean.insert(family.clone(), clean.as_bool().unwrap());
+                        }
+                    }
+                    let mut accumulated_bonuses = BTreeMap::new();
+                    if let Some(bonuses) = step["accumulated_bonuses"].as_object() {
+                        for (family, bonus) in bonuses {
+                            accumulated_bonuses.insert(family.clone(), num(bonus));
+                        }
+                    }
                     let (scores, consumed) = score_activities(
                         &config,
                         &ScoringContext {
@@ -243,6 +271,8 @@ fn shared_vectors() {
                             current_family: step["current_family"].as_str().map(str::to_string),
                             family_started_at: step["family_started_at"].as_f64(),
                             last_stop,
+                            last_stop_clean,
+                            accumulated_bonuses,
                             mood: step["mood"].as_str().unwrap_or("Default").into(),
                         },
                         &draws(step),
@@ -321,4 +351,266 @@ fn missing_background_draws_never_lose_transitions() {
         (1, "expired", Some("expired"))
     );
     assert!(engine.drain_transitions().is_empty());
+}
+
+fn candidate(value: &Value) -> BehaviorCandidate {
+    let mut candidate = BehaviorCandidate::new(value["id"].as_i64().unwrap());
+    candidate.name = value["name"].as_str().unwrap_or_default().into();
+    candidate.constant_score = value["constant_score"].as_f64().unwrap_or(0.);
+    candidate.mood_score = value["mood_score"].as_f64();
+    candidate.running_score = value["running_score"].as_f64();
+    candidate.accumulated_bonus = value["accumulated_bonus"].as_f64().unwrap_or(0.);
+    candidate.running = value["running"].as_bool().unwrap_or(false);
+    candidate.base_runnable = value["base_runnable"].as_bool().unwrap_or(true);
+    candidate.condition_runnable = value["condition_runnable"].as_bool().unwrap_or(true);
+    candidate.started_at = value["started_at"].as_f64();
+    candidate.last_stopped_at = value["last_stopped_at"].as_f64();
+    candidate.stopped_cleanly = value["stopped_cleanly"].as_bool().unwrap_or(false);
+    candidate.repetition_penalty_enabled = value["repetition_penalty_enabled"]
+        .as_bool()
+        .unwrap_or(true);
+    candidate.running_penalty_enabled = value["running_penalty_enabled"].as_bool().unwrap_or(true);
+    if !value["repetition_graph"].is_null() {
+        candidate.repetition_graph = graph(&value["repetition_graph"]);
+    }
+    if !value["running_graph"].is_null() {
+        candidate.running_graph = graph(&value["running_graph"]);
+    }
+    candidate.cooldown_until = value["cooldown_until"].as_f64();
+    candidate
+}
+
+#[test]
+fn shared_formula_vectors() {
+    let data: Value =
+        serde_json::from_str(include_str!("fixtures/freeplay_engine_vectors.json")).unwrap();
+    for case in data["formula_vectors"].as_array().unwrap() {
+        let name = case["name"].as_str().unwrap();
+        let now = num(&case["now"]);
+        let candidates: Vec<BehaviorCandidate> = case["candidates"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(candidate)
+            .collect();
+        let draws: Vec<f64> = case["draws"].as_array().unwrap().iter().map(num).collect();
+        let decision =
+            choose_scored_behavior(&candidates, now, &graph(&case["bonus_graph"]), &draws).unwrap();
+        let expect = &case["expect"];
+        assert_eq!(decision.winner_id, expect["winner_id"].as_i64(), "{name}");
+        assert_eq!(
+            decision.draws_consumed as u64,
+            expect["draws_consumed"].as_u64().unwrap(),
+            "{name}"
+        );
+        assert_eq!(
+            decision.multiple_running,
+            expect["multiple_running"].as_bool().unwrap(),
+            "{name}"
+        );
+        let adjusted = expect["adjusted_scores"].as_array().unwrap();
+        assert_eq!(decision.adjusted_scores.len(), adjusted.len(), "{name}");
+        for ((id, score), expected) in decision.adjusted_scores.iter().zip(adjusted) {
+            assert_eq!(*id, expected[0].as_i64().unwrap(), "{name}");
+            assert!((score - num(&expected[1])).abs() <= 1e-9, "{name}: {score}");
+        }
+        for (candidate, expected) in candidates
+            .iter()
+            .zip(expect["raw_scores"].as_array().unwrap())
+        {
+            assert_eq!(candidate.id, expected[0].as_i64().unwrap(), "{name}");
+            let raw = evaluate_behavior_score(candidate, now).unwrap();
+            assert!((raw - num(&expected[1])).abs() <= 1e-9, "{name}: {raw}");
+        }
+        assert_eq!(
+            choose_priority_behavior(&candidates, now),
+            expect["priority_winner_id"].as_i64(),
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn shared_activity_vectors() {
+    let data: Value =
+        serde_json::from_str(include_str!("fixtures/freeplay_engine_vectors.json")).unwrap();
+    for case in data["activity_vectors"].as_array().unwrap() {
+        let name = case["name"].as_str().unwrap();
+        let spec = &case["spec"];
+        let gate_spec = ActivitySpec {
+            cooldown_base_seconds: num(&spec["cooldown_base_seconds"]),
+            cooldown_span_seconds: num(&spec["cooldown_span_seconds"]),
+            mood_threshold: num(&spec["mood_threshold"]),
+            can_finish_after_seconds: num(&spec["can_finish_after_seconds"]),
+            must_finish_after_seconds: spec["must_finish_after_seconds"]
+                .as_f64()
+                .unwrap_or(f64::INFINITY),
+            start_in_cooldown: spec["start_in_cooldown"].as_bool().unwrap_or(false),
+        };
+        let create_draws: Vec<f64> = case["create_draws"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(num)
+            .collect();
+        let mut gate =
+            ActivityGate::new(num(&case["create_now"]), gate_spec, &create_draws).unwrap();
+        assert_eq!(
+            gate.cooldown_until(),
+            case["expect_create"]["cooldown_until"].as_f64(),
+            "{name}"
+        );
+        assert_eq!(
+            gate.draws_consumed() as u64,
+            case["expect_create"]["draws_consumed"].as_u64().unwrap(),
+            "{name}"
+        );
+        for step in case["steps"].as_array().unwrap() {
+            let now = num(&step["now"]);
+            let expect = &step["expect"];
+            match step["op"].as_str().unwrap() {
+                "wants_to_start" => {
+                    let draws: Vec<f64> =
+                        step["draws"].as_array().unwrap().iter().map(num).collect();
+                    let (wants, consumed) = gate
+                        .wants_to_start(now, num(&step["mood"]), &draws)
+                        .unwrap();
+                    assert_eq!(wants, expect["wants"].as_bool().unwrap(), "{name}");
+                    assert_eq!(
+                        consumed as u64,
+                        expect["draws_consumed"].as_u64().unwrap(),
+                        "{name}"
+                    );
+                    assert_eq!(
+                        gate.cooldown_until(),
+                        expect["cooldown_until"].as_f64(),
+                        "{name}"
+                    );
+                }
+                "start" => {
+                    gate.start(now).unwrap();
+                    assert_eq!(gate.started_at(), expect["started_at"].as_f64(), "{name}");
+                }
+                "finish" => {
+                    gate.finish(now).unwrap();
+                    assert_eq!(gate.started_at(), expect["started_at"].as_f64(), "{name}");
+                }
+                "can_finish" => assert_eq!(
+                    gate.can_finish(now),
+                    expect["value"].as_bool().unwrap(),
+                    "{name}"
+                ),
+                "must_finish" => assert_eq!(
+                    gate.must_finish(now),
+                    expect["value"].as_bool().unwrap(),
+                    "{name}"
+                ),
+                other => panic!("unknown op {other} in {name}"),
+            }
+        }
+    }
+}
+
+#[test]
+fn graph_and_chooser_validation() {
+    assert!(ScoreGraph::new(vec![]).is_err());
+    assert!(ScoreGraph::new(vec![(1., 0.5), (1., 0.6)]).is_err());
+    let mut first = BehaviorCandidate::new(1);
+    first.constant_score = 1.;
+    let mut duplicate = BehaviorCandidate::new(1);
+    duplicate.constant_score = 2.;
+    assert!(
+        choose_scored_behavior(
+            &[first.clone(), duplicate],
+            0.,
+            &ScoreGraph::constant(0.),
+            &[0., 0.]
+        )
+        .is_err()
+    );
+    assert!(choose_scored_behavior(&[first], 0., &ScoreGraph::constant(0.), &[]).is_err());
+    assert!(
+        ActivityGate::new(
+            0.,
+            ActivitySpec {
+                start_in_cooldown: true,
+                ..ActivitySpec::default()
+            },
+            &[]
+        )
+        .is_err()
+    );
+    let mut gate = ActivityGate::new(0., ActivitySpec::default(), &[]).unwrap();
+    assert!(gate.wants_to_start(0., 0., &[]).is_err());
+}
+
+#[test]
+fn accumulated_bonus_resets_when_the_family_ends() {
+    let mut engine = FreeplayEngine::new(0., FreeplayConfig::default()).unwrap();
+    assert!(engine.increase_score_while_acting(0.5).is_err());
+    engine
+        .background(4., &Observation::default(), &[0., 0., 0., 0.])
+        .unwrap();
+    let reserved = engine.reserve(4., true, false, false, &[]).unwrap();
+    let event = reserved.event.unwrap();
+    assert!(event.family.is_some());
+    engine.admit(4., event.id, Some(5.), true).unwrap();
+    engine.increase_score_while_acting(0.3).unwrap();
+    engine.increase_score_while_acting(0.2).unwrap();
+    assert!((engine.running_bonus() - 0.5).abs() <= 1e-9);
+    engine.finish(5., None).unwrap();
+    assert!((engine.running_bonus() - 0.5).abs() <= 1e-9); // next choice
+    engine
+        .background(7., &Observation::default(), &[0.])
+        .unwrap();
+    let reserved = engine.reserve(7., true, false, false, &[]).unwrap();
+    let event = reserved.event.unwrap();
+    engine.admit(7., event.id, Some(8.), true).unwrap();
+    assert_eq!(engine.running_bonus(), 0.); // new action starts clean
+    engine.increase_score_while_acting(0.4).unwrap();
+    engine.change_family(7.).unwrap();
+    assert_eq!(engine.running_bonus(), 0.);
+}
+
+#[test]
+fn current_family_without_start_is_running_and_nan_consumes_no_draw() {
+    use cozmo::freeplay_engine::ActivityFamily;
+    let family = |id: &str, flat_score: f64| ActivityFamily {
+        id: id.into(),
+        flat_score,
+        min_seconds: 3.,
+        max_seconds: 9.,
+        routes: vec!["alone".into()],
+        wheels: false,
+    };
+    let config = FreeplayConfig {
+        families: vec![
+            family("idle", 1.),
+            family("social", 1.2),
+            family("broken_score", f64::NAN),
+        ],
+        ..FreeplayConfig::default()
+    };
+    let (scores, consumed) = score_activities(
+        &config,
+        &ScoringContext {
+            now: 10.,
+            eligible: vec!["idle".into(), "social".into(), "broken_score".into()],
+            current_family: Some("idle".into()),
+            family_started_at: None,
+            last_stop: BTreeMap::from([("idle".to_string(), 9.9)]),
+            last_stop_clean: BTreeMap::new(),
+            accumulated_bonuses: BTreeMap::new(),
+            mood: "Default".into(),
+        },
+        &[0.],
+    )
+    .unwrap();
+    // Running with no start: unit penalty, bonus graph at 0 (0.2), +0.1,
+    // no draw; the NaN family is ignored without a draw either.
+    assert_eq!(scores.len(), 2);
+    assert_eq!(scores[0].0, "idle");
+    assert!((scores[0].1 - 1.3).abs() <= 1e-9);
+    assert_eq!(scores[1], ("social".to_string(), 1.2));
+    assert_eq!(consumed, 1);
 }

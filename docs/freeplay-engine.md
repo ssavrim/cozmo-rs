@@ -93,8 +93,9 @@ reserved or pending:
   waits `fallback_retry_seconds` before another is offered.
 - Otherwise, at a freeplay opportunity, one interval draw sets the next
   opportunity, then eligible families are scored: flat score, mood factor,
-  repetition penalty recovering over `repetition_window_seconds`, running
-  penalty plus a decaying running bonus for the current family, and one
+  repetition penalty graph over the time since the last stop (suppressed
+  for 1 s after a clean stop), running penalty graph plus a chooser
+  bonus graph for the current family, and one
   noise draw per eligible non-running family in configuration order.
   Configuration order breaks ties. The current family is kept until its
   minimum duration, and ended at its maximum (capped at 60 s), when it
@@ -106,6 +107,53 @@ reserved or pending:
   values classified by `simple_mood` (Happy above 0.33, Sad below happy
   −0.33 or confident −0.29, Sad first), with synthetic score factors
   (sad: calm ×1.25, social ×0.75; happy: social/games ×1.1).
+
+## Behavior scoring formulas
+
+`ScoreGraph` is a piecewise-linear graph over time (clamped at the ends),
+`BehaviorCandidate` one behavior as the choosers see it, and
+`evaluate_behavior_score` / `choose_scored_behavior` /
+`choose_priority_behavior` implement the clean-room formulas exactly:
+
+- Base score is the mood-scorer score when mood scorers exist
+  (`mood_score` set), else the configured constant; the running score
+  defaults to the base score.
+- Running raw score: `(running score + accumulated bonus)` times the
+  running penalty graph over the running duration when enabled (1.0 if
+  never started). The accumulated bonus is fed by the caller while acting
+  (`FreeplayEngine::increase_score_while_acting` for families, where it
+  influences the next family choice and resets when a new action is
+  admitted or the family ends).
+- Not running: 0 when not runnable (base condition, own condition, or a
+  behavior cooldown not yet elapsed), else base score times the repetition
+  penalty graph over the time since the last stop when enabled, suppressed
+  during the first second after a clean stop (`stopped_cleanly`; for
+  families, reaching the maximum duration or an explicit `change_family`).
+- Scored chooser iterates candidates by ascending id (the ordered map).
+  A raw score `<= 0` is ignored and consumes no draw. The running
+  candidate scores `max(raw + bonus_graph(duration) + 0.1, 0.01)` and
+  consumes no draw; every other passing candidate adds one uniform draw
+  times 0.1, consumed in id order. Strict argmax: first wins ties, no
+  winner when nothing passes, and more than one running candidate passing
+  is reported (`multiple_running`) instead of hidden.
+- Strict-priority chooser returns the first candidate in list order that
+  is running or runnable; list order is the priority.
+- `ActivityGate` is the activity strategy: the cooldown is
+  `base + draw * span`, re-drawn at expiry inside `wants_to_start` (one
+  draw, committing the next cooldown whether or not the caller starts),
+  gated by a minimum mood threshold, with can-finish / must-finish run
+  durations and an optional start-in-cooldown.
+
+The 0.1 noise span, 0.1 running constant, 0.01 running floor and 1 s
+suppression window are proven formula constants. Graph points, base and
+mood scores, penalty enablement, priority lists, cooldown base/span and
+mood thresholds are unknown original configuration: they are injected
+parameters with synthetic defaults where the family scheduler needs them,
+never presented as original values. Family scoring (`score_activities`)
+runs these same formulas, with configuration order as the ascending
+candidate order: injected `repetition_graph` /
+`running_penalty_graph` / `chooser_bonus_graph` when set, otherwise
+synthetic two-point graphs derived from the scalar config fields.
 
 Draw order is part of the contract: a probability below 1 consumes exactly
 one draw at `receive`; a freeplay opportunity consumes the interval draw
