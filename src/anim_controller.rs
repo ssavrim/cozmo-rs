@@ -325,7 +325,7 @@ impl AnimationController {
             && !self.playing_animation
             && !self.image_displayed
         {
-            if let Some(pixels) = self.face.next_frame(&mut rand::thread_rng()) {
+            if let Some(pixels) = self.face.next_frame(&mut rand::rng()) {
                 picture = Some(
                     DisplayImage {
                         image: image::encode(&pixels)?,

@@ -1,6 +1,6 @@
 //! Repair, energy and play needs with piecewise decay, fullness cooldowns and actions.
 use crate::{Error, Result, config};
-use rand::Rng;
+use rand::RngExt;
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, path::Path};
 /// The largest change of a need level, or random spread around it, that one action may have.
@@ -216,7 +216,7 @@ impl NeedsModel {
         }
         Bracket::Critical
     }
-    pub fn update(&mut self, now: f64, rng: &mut impl Rng) {
+    pub fn update(&mut self, now: f64, rng: &mut impl RngExt) {
         let period = self.config.decay_period_seconds;
         if !now.is_finite() || !period.is_finite() || period <= 0. || now < self.next_decay {
             return;
@@ -268,7 +268,7 @@ impl NeedsModel {
         }
         self.damage_parts(rng);
     }
-    fn damage_parts(&mut self, rng: &mut impl Rng) {
+    fn damage_parts(&mut self, rng: &mut impl RngExt) {
         let target = self
             .config
             .broken_part_thresholds
@@ -285,7 +285,7 @@ impl NeedsModel {
             if candidates.is_empty() {
                 break;
             }
-            self.damaged_parts[candidates[rng.gen_range(0..candidates.len())]] = true;
+            self.damaged_parts[candidates[rng.random_range(0..candidates.len())]] = true;
         }
     }
     pub fn apply_action(
@@ -293,7 +293,7 @@ impl NeedsModel {
         name: &str,
         predicted: bool,
         now: f64,
-        rng: &mut impl Rng,
+        rng: &mut impl RngExt,
     ) -> bool {
         let Some(action) = self.config.actions.get(name).cloned() else {
             return false;
@@ -321,7 +321,7 @@ impl NeedsModel {
             // The fields are public: a range that is empty or not finite adds nothing.
             let delta = action.deltas[i]
                 + if spread > 0. && spread <= MAX_ACTION_CHANGE {
-                    rng.gen_range(0.0..=2. * spread) - spread
+                    rng.random_range(0.0..=2. * spread) - spread
                 } else {
                     0.
                 };

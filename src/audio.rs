@@ -179,11 +179,11 @@ pub fn read_wav_pcm(data: &[u8], max_seconds: f64, target_rate: u32) -> Result<V
 pub(crate) struct TempDir(pub std::path::PathBuf);
 impl TempDir {
     pub fn new() -> Result<Self> {
-        use rand::Rng;
+        use rand::RngExt;
         let path = std::env::temp_dir().join(format!(
             "cozmo-{}-{:016x}",
             std::process::id(),
-            rand::thread_rng().r#gen::<u64>()
+            rand::rng().random::<u64>()
         ));
         let mut builder = std::fs::DirBuilder::new();
         // The system temporary directory is shared: keep the decoded files private.

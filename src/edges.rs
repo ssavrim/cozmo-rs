@@ -1,7 +1,7 @@
 #![allow(clippy::too_many_arguments)] // Pose coordinates and an explicit time are separate arguments.
 //! Known table edges, travelled floor and bounded cliff retreat. Distances in mm.
 use crate::robot::status;
-use rand::Rng;
+use rand::RngExt;
 use std::collections::VecDeque;
 pub const FRONT_MM: f64 = 22.1;
 pub const REAR_MM: f64 = 55.9;
@@ -262,7 +262,7 @@ impl CliffRetreat {
         cliff: bool,
         now: f64,
         can_turn: bool,
-        rng: &mut impl Rng,
+        rng: &mut impl RngExt,
     ) -> Vec<RetreatCommand> {
         use RetreatCommand::*;
         if self.phase == "done" {
@@ -297,8 +297,8 @@ impl CliffRetreat {
                 self.phase = "done";
                 return vec![Stop, React, Done("backed")];
             }
-            self.sign = if rng.gen_bool(0.5) { 1. } else { -1. };
-            self.target = angle(h + self.sign * rng.gen_range(110f64..=160f64).to_radians());
+            self.sign = if rng.random_bool(0.5) { 1. } else { -1. };
+            self.target = angle(h + self.sign * rng.random_range(110f64..=160f64).to_radians());
             self.phase = "turn";
             self.started = now;
             return vec![Stop, React, Wheels(-25. * self.sign, 25. * self.sign)];

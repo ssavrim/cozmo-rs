@@ -1,6 +1,6 @@
 //! Native rasterization of Cozmo's 43 procedural face parameters.
 use crate::{Error, Result, image::PIXELS};
-use rand::Rng;
+use rand::RngExt;
 #[derive(Debug, Clone)]
 pub struct ProceduralFace {
     pub params: [f64; 43],
@@ -157,11 +157,11 @@ pub struct FaceGenerator {
     frames: std::collections::VecDeque<Option<ProceduralFace>>,
 }
 impl FaceGenerator {
-    pub fn next_frame(&mut self, rng: &mut impl Rng) -> Option<[u8; PIXELS]> {
+    pub fn next_frame(&mut self, rng: &mut impl RngExt) -> Option<[u8; PIXELS]> {
         if self.frames.is_empty() {
             let mut target = ProceduralFace::default();
-            target.params[0] = rng.gen_range(-10. ..=10.);
-            target.params[1] = rng.gen_range(-50. ..=50.);
+            target.params[0] = rng.random_range(-10. ..=10.);
+            target.params[1] = rng.random_range(-50. ..=50.);
             target.params[5] += 12.;
             target.params[24] -= 12.;
             let scale1 = 1. + self.current.params[0].abs() * 0.25 / 10.;
@@ -180,8 +180,9 @@ impl FaceGenerator {
                     .map(Some),
             );
             self.current = target;
-            self.frames.extend((0..rng.gen_range(0..=60)).map(|_| None));
-            if rng.gen_range(0..=4) == 0 {
+            self.frames
+                .extend((0..rng.random_range(0..=60)).map(|_| None));
+            if rng.random_range(0..=4) == 0 {
                 let mut blink = self.current.clone();
                 blink.params[3] = 0.01;
                 for i in [5, 24] {

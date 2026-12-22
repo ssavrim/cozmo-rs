@@ -4,7 +4,7 @@ use crate::{
     emotions::DecayGraph,
     needs::{Bracket, NeedId, NeedsModel},
 };
-use rand::Rng;
+use rand::RngExt;
 use serde_json::Value;
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -137,7 +137,11 @@ impl BehaviorChooser {
                 1.
             }
     }
-    pub fn sorted_choices(&self, c: &SelectionContext, rng: &mut impl Rng) -> Option<Vec<String>> {
+    pub fn sorted_choices(
+        &self,
+        c: &SelectionContext,
+        rng: &mut impl RngExt,
+    ) -> Option<Vec<String>> {
         if self.choice_type == "Selection" {
             return None;
         }
@@ -168,7 +172,7 @@ impl BehaviorChooser {
                         + 0.1)
                         .max(0.01);
                 } else {
-                    score += rng.gen_range(0.0..=0.1);
+                    score += rng.random_range(0.0..=0.1);
                 }
                 scores.push((e.id.clone(), score));
             }
@@ -176,7 +180,7 @@ impl BehaviorChooser {
         }
         Some(scores.into_iter().map(|(id, _)| id).collect())
     }
-    pub fn choose(&self, c: &SelectionContext, rng: &mut impl Rng) -> Option<String> {
+    pub fn choose(&self, c: &SelectionContext, rng: &mut impl RngExt) -> Option<String> {
         self.sorted_choices(c, rng)?.into_iter().next()
     }
 }
@@ -260,7 +264,7 @@ impl ActivityStrategy {
         &mut self,
         c: &SelectionContext,
         last_end: Option<f64>,
-        rng: &mut impl Rng,
+        rng: &mut impl RngExt,
     ) -> bool {
         if self.unsupported() {
             return false;
@@ -271,7 +275,7 @@ impl ActivityStrategy {
                     return false;
                 }
                 self.cooldown =
-                    self.cooldown_base + rng.gen_range(0.0..=self.cooldown_randomness.max(0.));
+                    self.cooldown_base + rng.random_range(0.0..=self.cooldown_randomness.max(0.));
             }
         }
         if self.recent_treads > 1e-5 {
@@ -358,7 +362,7 @@ impl Activity {
         id: &str,
         map: &mut BTreeMap<String, Activity>,
         c: &SelectionContext,
-        rng: &mut impl Rng,
+        rng: &mut impl RngExt,
     ) -> Option<String> {
         Self::choose_depth(id, map, c, rng, 0)
     }
@@ -366,7 +370,7 @@ impl Activity {
         id: &str,
         map: &mut BTreeMap<String, Activity>,
         c: &SelectionContext,
-        rng: &mut impl Rng,
+        rng: &mut impl RngExt,
         depth: usize,
     ) -> Option<String> {
         if depth > 16 {

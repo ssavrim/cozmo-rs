@@ -1,6 +1,6 @@
 //! Behavior configurations and reaction-trigger arbitration.
 use crate::{Result, activity::SelectionContext, config, emotions::DecayGraph};
-use rand::Rng;
+use rand::RngExt;
 use serde_json::Value;
 use std::{collections::BTreeMap, path::Path};
 pub const REACTION_TRIGGER_ORDER: [&str; 21] = [
@@ -208,7 +208,7 @@ impl ReactionTriggerManager {
             }
         }
     }
-    pub fn objective_achieved(&mut self, objective: &str, now: f64, rng: &mut impl Rng) {
+    pub fn objective_achieved(&mut self, objective: &str, now: f64, rng: &mut impl RngExt) {
         if !now.is_finite() {
             return;
         }
@@ -220,7 +220,7 @@ impl ReactionTriggerManager {
                     && p.probability <= 1.
                     && p.expiration_secs > 0.
                     && self.last_fist.is_none_or(|at| now - at > p.cooldown_secs)
-                    && rng.gen_range(0.0..1.0) < p.probability
+                    && rng.random_range(0.0..1.0) < p.probability
                 {
                     self.armed.insert(i, now + p.expiration_secs);
                 }

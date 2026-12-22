@@ -7,7 +7,7 @@ use crate::{
     config,
     protocol::OutputAudio,
 };
-use rand::Rng;
+use rand::RngExt;
 use std::{
     collections::{BTreeMap, BTreeSet, VecDeque},
     path::Path,
@@ -113,11 +113,11 @@ impl Budget {
     }
 }
 /// A random value between the bounds; `low` if they do not make a range, and 0 if they are not finite.
-fn between(low: f64, high: f64, rng: &mut impl Rng) -> f64 {
+fn between(low: f64, high: f64, rng: &mut impl RngExt) -> f64 {
     if !low.is_finite() || !(high - low).is_finite() {
         0.
     } else if high > low {
-        rng.gen_range(low..=high)
+        rng.random_range(low..=high)
     } else {
         low
     }
@@ -126,7 +126,7 @@ impl EventResolver {
     pub fn reset(&mut self) {
         self.state.clear();
     }
-    fn value(node: &Node, prop: u8, default: f64, rng: &mut impl Rng) -> f64 {
+    fn value(node: &Node, prop: u8, default: f64, rng: &mut impl RngExt) -> f64 {
         node.props.get(&prop).copied().unwrap_or(default)
             + node
                 .ranges
@@ -134,7 +134,7 @@ impl EventResolver {
                 .map(|(lo, hi)| between(*lo, *hi, rng))
                 .unwrap_or(0.)
     }
-    fn segment(h: &Hierarchy, sound: &Node, rng: &mut impl Rng) -> Segment {
+    fn segment(h: &Hierarchy, sound: &Node, rng: &mut impl RngExt) -> Segment {
         let (mut volume, mut pitch, mut lpf, mut hpf) = (0., 0., 0., 0.);
         for node in h.parents(sound.id) {
             volume += Self::value(node, 0, 0., rng) + Self::value(node, 6, 0., rng);
@@ -156,7 +156,7 @@ impl EventResolver {
             },
         }
     }
-    fn pick(&mut self, node: &Node, rng: &mut impl Rng) -> Option<u32> {
+    fn pick(&mut self, node: &Node, rng: &mut impl RngExt) -> Option<u32> {
         let items = if node.playlist.is_empty() {
             node.children.iter().map(|id| (*id, 1)).collect()
         } else {
@@ -193,9 +193,9 @@ impl EventResolver {
         let total: i64 = candidates.iter().map(|p| p.1.max(0) as i64).sum();
         let mut chosen = candidates.last()?.0;
         if total <= 0 {
-            chosen = candidates[rng.gen_range(0..candidates.len())].0;
+            chosen = candidates[rng.random_range(0..candidates.len())].0;
         } else {
-            let mut r = rng.gen_range(0.0..1.0) * total as f64;
+            let mut r = rng.random_range(0.0..1.0) * total as f64;
             for (id, w) in candidates {
                 r -= w.max(0) as f64;
                 if r < 0. {
@@ -216,7 +216,7 @@ impl EventResolver {
         h: &Hierarchy,
         id: u32,
         path: &[u32],
-        rng: &mut impl Rng,
+        rng: &mut impl RngExt,
         notes: &mut Vec<String>,
         budget: &mut Budget,
     ) -> Vec<Voice> {
@@ -319,7 +319,7 @@ impl EventResolver {
         h: &Hierarchy,
         children: &[u32],
         path: &[u32],
-        rng: &mut impl Rng,
+        rng: &mut impl RngExt,
         notes: &mut Vec<String>,
         budget: &mut Budget,
     ) -> Vec<Voice> {
@@ -333,14 +333,14 @@ impl EventResolver {
         voices
     }
     /// The voices and commands of an event. Events that expand into too many are truncated, with a note.
-    pub fn resolve(&mut self, h: &Hierarchy, event: u32, rng: &mut impl Rng) -> ResolvedEvent {
+    pub fn resolve(&mut self, h: &Hierarchy, event: u32, rng: &mut impl RngExt) -> ResolvedEvent {
         self.resolve_within(h, event, rng, &mut Budget::default())
     }
     fn resolve_within(
         &mut self,
         h: &Hierarchy,
         event: u32,
-        rng: &mut impl Rng,
+        rng: &mut impl RngExt,
         budget: &mut Budget,
     ) -> ResolvedEvent {
         let mut out = ResolvedEvent::default();
@@ -413,7 +413,7 @@ impl EventResolver {
 pub fn choose_audio_event(
     ids: &[i64],
     probabilities: &[f64],
-    rng: &mut impl Rng,
+    rng: &mut impl RngExt,
 ) -> Result<Option<u32>> {
     if ids.is_empty() {
         return Ok(None);
@@ -429,7 +429,7 @@ pub fn choose_audio_event(
     {
         return Err(Error::Invalid("audio probabilities"));
     }
-    let r = rng.gen_range(0.0..1.0);
+    let r = rng.random_range(0.0..1.0);
     let mut acc = 0.;
     for (id, p) in ids.iter().zip(p) {
         acc += p;
@@ -588,7 +588,7 @@ impl AnimAudioRenderer {
         }
         Ok(samples.into())
     }
-    pub fn render(&mut self, clip: &AnimClip, rng: &mut impl Rng) -> Result<AudioTrack> {
+    pub fn render(&mut self, clip: &AnimClip, rng: &mut impl RngExt) -> Result<AudioTrack> {
         let mut track = AudioTrack::default();
         let (mut voices, mut stops, mut seeks) = (vec![], vec![], vec![]);
         let end_ms = clip
