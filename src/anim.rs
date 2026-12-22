@@ -3,7 +3,7 @@ use crate::{
     Error, Result, config, flatbuffer, image as screen, lights::Color,
     procedural_face::ProceduralFace, protocol::*,
 };
-use rand::Rng;
+use rand::RngExt;
 use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -228,7 +228,7 @@ impl PreprocessedClip {
         clip: &AnimClip,
         allowed: Option<&BTreeSet<String>>,
         face_dir: Option<&Path>,
-        rng: &mut impl Rng,
+        rng: &mut impl RngExt,
     ) -> Result<Self> {
         clip.validate_timing()?;
         let mut out = Self::default();
@@ -247,7 +247,7 @@ impl PreprocessedClip {
                 "HeadAngleKeyFrame" => {
                     let spread = integer("angleVariability_deg").max(0);
                     let angle = integer("angle_deg").saturating_add(if spread > 0 {
-                        rng.gen_range(-spread..=spread)
+                        rng.random_range(-spread..=spread)
                     } else {
                         0
                     });
@@ -262,7 +262,7 @@ impl PreprocessedClip {
                 "LiftHeightKeyFrame" => {
                     let spread = integer("heightVariability_mm").max(0);
                     let height = integer("height_mm").saturating_add(if spread > 0 {
-                        rng.gen_range(-spread..=spread)
+                        rng.random_range(-spread..=spread)
                     } else {
                         0
                     });
@@ -478,7 +478,7 @@ impl AnimationGroup {
         head: Option<f64>,
         mood: &str,
         strict: bool,
-        rng: &mut impl Rng,
+        rng: &mut impl RngExt,
     ) -> Option<String> {
         if !now.is_finite() || head.is_some_and(|h| !h.is_finite()) {
             return None;
@@ -497,7 +497,7 @@ impl AnimationGroup {
             if !total.is_finite() {
                 return None;
             }
-            let mut r = rng.gen_range(0.0..1.0) * total;
+            let mut r = rng.random_range(0.0..1.0) * total;
             let mut chosen = *eligible.last().unwrap();
             for m in eligible {
                 r -= m.weight;
@@ -625,7 +625,7 @@ impl AnimationLibrary {
         mood: &str,
         now: f64,
         strict: bool,
-        rng: &mut impl Rng,
+        rng: &mut impl RngExt,
     ) -> Option<String> {
         let group = self
             .triggers
@@ -647,7 +647,7 @@ impl AnimationLibrary {
         &mut self,
         name: &str,
         allowed: Option<&BTreeSet<String>>,
-        rng: &mut impl Rng,
+        rng: &mut impl RngExt,
     ) -> Result<PreprocessedClip> {
         let clip = self.clips.get(name).ok_or(Error::Invalid("clip name"))?;
         let mut preprocessed = PreprocessedClip::from_clip(

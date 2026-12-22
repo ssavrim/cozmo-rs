@@ -23,6 +23,9 @@ Changes since commit `7927fd1`.
 - The command line rejects unknown or repeated options, extra or missing
   arguments, an invalid `--address` (`HOST:PORT`) and an out-of-range
   `--seconds`, instead of ignoring them or using a default.
+- `rand` is updated from 0.8 to 0.10, also as the re-export `cozmo::rand`. The
+  functions that take a random generator now require `rand::RngExt`, which every
+  `rand` 0.10 generator implements.
 - In the MCP server, `Limits::animation_seconds` is now the grace period added to
   the duration of the clip (default 2 s), not the longest wait (formerly 20 s).
   Invalid limits are refused.

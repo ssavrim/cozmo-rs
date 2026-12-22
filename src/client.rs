@@ -738,7 +738,7 @@ impl Client {
             .animation_library
             .as_mut()
             .ok_or(Error::Invalid("animations not loaded"))?
-            .preprocess(name, None, &mut rand::thread_rng())?;
+            .preprocess(name, None, &mut rand::rng())?;
         self.play_preprocessed(&clip)
     }
     pub fn play_preprocessed(&mut self, clip: &crate::anim::PreprocessedClip) -> Result<u8> {
@@ -769,7 +769,7 @@ impl Client {
             .animation_library
             .as_mut()
             .ok_or(Error::Invalid("animations not loaded"))?
-            .choose(name, head, "Default", now, false, &mut rand::thread_rng());
+            .choose(name, head, "Default", now, false, &mut rand::rng());
         let Some(selected) = selected else {
             return Ok(None);
         };
@@ -777,7 +777,7 @@ impl Client {
             .animation_library
             .as_mut()
             .ok_or(Error::Invalid("animations not loaded"))?
-            .preprocess(&selected, allowed, &mut rand::thread_rng())?;
+            .preprocess(&selected, allowed, &mut rand::rng())?;
         self.play_preprocessed(&clip)?;
         Ok(Some(selected))
     }

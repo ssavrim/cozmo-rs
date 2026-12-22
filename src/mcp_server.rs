@@ -588,7 +588,7 @@ impl RobotController {
                 "unknown animation group {name:?}; see list_animations"
             )));
         }
-        let mut rng = rand::thread_rng();
+        let mut rng = rand::rng();
         let clip = library
             .choose(name, head, "Default", now, false, &mut rng)
             .ok_or_else(|| {

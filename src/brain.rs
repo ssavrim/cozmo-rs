@@ -367,7 +367,7 @@ impl Brain {
             return deferred.map_or(Ok(()), Err);
         }
         self.last_tick = now;
-        self.needs.update(now, &mut rand::thread_rng());
+        self.needs.update(now, &mut rand::rng());
         // Bounded: a wants-to-run entry is not consumed by check, so an invalidated one
         // must not be retried forever.
         for _ in 0..=self.reactions.entries.len() {
@@ -388,7 +388,7 @@ impl Brain {
                 "StrictPriorityFreeplay",
                 &mut self.activities,
                 &context,
-                &mut rand::thread_rng(),
+                &mut rand::rng(),
             ) {
                 let activity = self
                     .activities
