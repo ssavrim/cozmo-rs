@@ -53,6 +53,45 @@ fn preprocessed_tracks_match_reference_packets() {
     }
 }
 #[test]
+fn a_turn_to_the_recorded_heading_keeps_its_values_and_defaults() {
+    let turn = |data: Value| {
+        let clip = AnimClip::from_json(&json!({
+            "Name": "turn", "keyframes": {"TurnToRecordedHeadingKeyFrame": [data]}
+        }))
+        .unwrap();
+        let clip =
+            PreprocessedClip::from_clip(&clip, None, None, &mut StdRng::seed_from_u64(1)).unwrap();
+        clip.keyframes[&0][0]
+            .parse::<TurnToRecordedHeading>()
+            .unwrap()
+    };
+    assert_eq!(
+        turn(json!({
+            "triggerTime_ms": 0, "durationTime_ms": 100, "offset_deg": -30, "speed_degPerSec": 90,
+            "accel_degPerSec2": 500, "decel_degPerSec2": 600, "tolerance_deg": 4, "numHalfRevs": 3,
+            "useShortestDir": true
+        })),
+        TurnToRecordedHeading {
+            offset_deg: -30,
+            speed_deg_per_sec: 90,
+            accel_deg_per_sec_2: 500,
+            decel_deg_per_sec_2: 600,
+            tolerance_deg: 4,
+            num_half_revs: 3,
+            use_shortest_dir: true,
+        }
+    );
+    let sparse = turn(json!({"triggerTime_ms": 0, "durationTime_ms": 100, "speed_degPerSec": 90}));
+    assert_eq!(
+        (
+            sparse.accel_deg_per_sec_2,
+            sparse.decel_deg_per_sec_2,
+            sparse.tolerance_deg
+        ),
+        (1000, 1000, 2)
+    );
+}
+#[test]
 fn needs_decay_matches_reference_trace() {
     let main: Value =
         serde_json::from_str(include_str!("fixtures/behavior/needs_config.json")).unwrap();

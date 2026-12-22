@@ -26,6 +26,14 @@ Changes since commit `7927fd1`.
 - `rand` is updated from 0.8 to 0.10, also as the re-export `cozmo::rand`. The
   functions that take a random generator now require `rand::RngExt`, which every
   `rand` 0.10 generator implements.
+- Protocol names follow PyCozmo 0.10: `RobotState::lift_height_rad` is
+  `lift_angle_rad`, `EnableAnimationState` is `InitAnimController`,
+  `AnimBody::curvature_radius_mm` is `radius_mm`, and `TurnInPlaceAtSpeed` is
+  `DriveArc` with the fields `speed`, `accel` and `radius_mm`. Their encoding
+  does not change.
+- `ObjectConnect` has an `object_id` (the slot, 0 to 3) instead of `connect`, and
+  `Client::set_object_connection` takes that slot: several cubes can be connected
+  at once. Slot 1 sends what `true` sent. A factory ID of 0 frees the slot.
 - In the MCP server, `Limits::animation_seconds` is now the grace period added to
   the duration of the clip (default 2 s), not the longest wait (formerly 20 s).
   Invalid limits are refused.
@@ -93,6 +101,13 @@ Changes since commit `7927fd1`.
 - Numbers that are not finite, or out of range, are rejected or ignored instead
   of reaching the screen, the vision, the needs or the sound.
 - Temporary directories are private to their owner.
+
+#### Animations and screen
+
+- `TurnToRecordedHeading` has its seven fields, and animations send them. It was
+  sent empty, without the angle and the speed of the turn.
+- `image::decode` no longer shifts or rejects some images in which a blank column
+  follows a drawn one.
 
 #### Dependencies
 

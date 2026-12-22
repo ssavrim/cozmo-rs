@@ -10,8 +10,8 @@ LightStateCenter	default	4	3	000000000000000000000000000000000000000000000000000
 LightStateCenter	sample	4	3	0200030004050607f8ff0300040005060708f7ff0400050006070809f6ff03	{"states": [{"on_color": 2, "off_color": 3, "on_frames": 4, "off_frames": 5, "transition_on_frames": 6, "transition_off_frames": 7, "offset": -8}, {"on_color": 3, "off_color": 4, "on_frames": 5, "off_frames": 6, "transition_on_frames": 7, "transition_off_frames": 8, "offset": -9}, {"on_color": 4, "off_color": 5, "on_frames": 6, "off_frames": 7, "transition_on_frames": 8, "transition_off_frames": 9, "offset": -10}], "unknown": 3}
 CubeLights	default	4	4	00000000000000000000000000000000000000000000000000000000000000000000000000000000	{"states": [{"on_color": 0, "off_color": 0, "on_frames": 0, "off_frames": 0, "transition_on_frames": 0, "transition_off_frames": 0, "offset": 0}, {"on_color": 0, "off_color": 0, "on_frames": 0, "off_frames": 0, "transition_on_frames": 0, "transition_off_frames": 0, "offset": 0}, {"on_color": 0, "off_color": 0, "on_frames": 0, "off_frames": 0, "transition_on_frames": 0, "transition_off_frames": 0, "offset": 0}, {"on_color": 0, "off_color": 0, "on_frames": 0, "off_frames": 0, "transition_on_frames": 0, "transition_off_frames": 0, "offset": 0}]}
 CubeLights	sample	4	4	0200030004050607f8ff0300040005060708f7ff0400050006070809f6ff050006000708090af5ff	{"states": [{"on_color": 2, "off_color": 3, "on_frames": 4, "off_frames": 5, "transition_on_frames": 6, "transition_off_frames": 7, "offset": -8}, {"on_color": 3, "off_color": 4, "on_frames": 5, "off_frames": 6, "transition_on_frames": 7, "transition_off_frames": 8, "offset": -9}, {"on_color": 4, "off_color": 5, "on_frames": 6, "off_frames": 7, "transition_on_frames": 8, "transition_off_frames": 9, "offset": -10}, {"on_color": 5, "off_color": 6, "on_frames": 7, "off_frames": 8, "transition_on_frames": 9, "transition_off_frames": 10, "offset": -11}]}
-ObjectConnect	default	4	5	0000000000	{"factory_id": 0, "connect": false}
-ObjectConnect	sample	4	5	0200000001	{"factory_id": 2, "connect": true}
+ObjectConnect	default	4	5	0000000000	{"factory_id": 0, "object_id": 0}
+ObjectConnect	sample	4	5	0200000003	{"factory_id": 2, "object_id": 3}
 StreamObjectAccel	default	4	8	0000000000	{"object_id": 0, "enable": false}
 StreamObjectAccel	sample	4	8	0200000001	{"object_id": 2, "enable": true}
 SetAccessoryDiscovery	default	4	10	00	{"enable": false}
@@ -28,8 +28,8 @@ Enable	default	4	37		{}
 Enable	sample	4	37		{}
 DriveWheels	default	4	50	00000000000000000000000000000000	{"lwheel_speed_mmps": 0.0, "rwheel_speed_mmps": 0.0, "lwheel_accel_mmps2": 0.0, "rwheel_accel_mmps2": 0.0}
 DriveWheels	sample	4	50	0000a0bf000010c0000050c0000088c0	{"lwheel_speed_mmps": -1.25, "rwheel_speed_mmps": -2.25, "lwheel_accel_mmps2": -3.25, "rwheel_accel_mmps2": -4.25}
-TurnInPlaceAtSpeed	default	4	51	00000000000000000000	{"wheel_speed_mmps": 0.0, "wheel_accel_mmps2": 0.0, "direction": 0}
-TurnInPlaceAtSpeed	sample	4	51	0000a0bf000010c0fcff	{"wheel_speed_mmps": -1.25, "wheel_accel_mmps2": -2.25, "direction": -4}
+DriveArc	default	4	51	00000000000000000000	{"speed": 0.0, "accel": 0.0, "radius_mm": 0}
+DriveArc	sample	4	51	0000a0bf000010c0fcff	{"speed": -1.25, "accel": -2.25, "radius_mm": -4}
 MoveLift	default	4	52	00000000	{"speed_rad_per_sec": 0.0}
 MoveLift	sample	4	52	0000a0bf	{"speed_rad_per_sec": -1.25}
 MoveHead	default	4	53	00000000	{"speed_rad_per_sec": 0.0}
@@ -90,8 +90,8 @@ OutputSilence	default	4	143		{}
 OutputSilence	sample	4	143		{}
 RecordHeading	default	4	145		{}
 RecordHeading	sample	4	145		{}
-TurnToRecordedHeading	default	4	146		{}
-TurnToRecordedHeading	sample	4	146		{}
+TurnToRecordedHeading	default	4	146	00000000e803e8030200000000	{"offset_deg": 0, "speed_deg_per_sec": 0, "accel_deg_per_sec_2": 1000, "decel_deg_per_sec_2": 1000, "tolerance_deg": 2, "num_half_revs": 0, "use_shortest_dir": false}
+TurnToRecordedHeading	sample	4	146	fefffdfffcfffbff0600070001	{"offset_deg": -2, "speed_deg_per_sec": -3, "accel_deg_per_sec_2": -4, "decel_deg_per_sec_2": -5, "tolerance_deg": 6, "num_half_revs": 7, "use_shortest_dir": true}
 AnimHead	default	4	147	000000	{"duration_ms": 0, "angle_deg": 0}
 AnimHead	sample	4	147	0200fd	{"duration_ms": 2, "angle_deg": -3}
 AnimLift	default	4	148	000000	{"duration_ms": 0, "height_mm": 0}
@@ -102,14 +102,14 @@ DisplayImage	default	4	151	0000	{"image": []}
 DisplayImage	sample	4	151	0300020304	{"image": [2, 3, 4]}
 AnimBackpackLights	default	4	152	00000000000000000000	{"colors": [0, 0, 0, 0, 0]}
 AnimBackpackLights	sample	4	152	02000300040005000600	{"colors": [2, 3, 4, 5, 6]}
-AnimBody	default	4	153	0000ff7f	{"speed": 0, "curvature_radius_mm": 32767}
-AnimBody	sample	4	153	fefffdff	{"speed": -2, "curvature_radius_mm": -3}
+AnimBody	default	4	153	0000ff7f	{"speed": 0, "radius_mm": 32767}
+AnimBody	sample	4	153	fefffdff	{"speed": -2, "radius_mm": -3}
 EndAnimation	default	4	154		{}
 EndAnimation	sample	4	154		{}
 StartAnimation	default	4	155	00	{"anim_id": 0}
 StartAnimation	sample	4	155	02	{"anim_id": 2}
-EnableAnimationState	default	4	159		{}
-EnableAnimationState	sample	4	159		{}
+InitAnimController	default	4	159		{}
+InitAnimController	sample	4	159		{}
 ShutdownRobot	default	4	169		{}
 ShutdownRobot	sample	4	169		{}
 WifiOff	default	4	174	00	{"enable": false}
@@ -172,8 +172,8 @@ FirmwareSignature	default	4	238	00000000	{"robot_id": 0, "signature": ""}
 FirmwareSignature	sample	4	238	02000900436f7a6d6f20c3a921	{"robot_id": 2, "signature": "Cozmo \u00e9!"}
 FirmwareUpdateResult	default	4	239	00000000000000	{"byte_count": 0, "chunk_id": 0, "status": 0}
 FirmwareUpdateResult	sample	4	239	02000000030004	{"byte_count": 2, "chunk_id": 3, "status": 4}
-RobotState	default	5	240	00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000	{"timestamp": 0, "pose_frame_id": 0, "pose_origin_id": 0, "pose_x": 0.0, "pose_y": 0.0, "pose_z": 0.0, "pose_angle_rad": 0.0, "pose_pitch_rad": 0.0, "lwheel_speed_mmps": 0.0, "rwheel_speed_mmps": 0.0, "head_angle_rad": 0.0, "lift_height_rad": 0.0, "accel_x": 0.0, "accel_y": 0.0, "accel_z": 0.0, "gyro_x": 0.0, "gyro_y": 0.0, "gyro_z": 0.0, "battery_voltage": 0.0, "status": 0, "cliff_data_raw": [0, 0, 0, 0], "backpack_touch_sensor_raw": 0, "curr_path_segment": 0}
-RobotState	sample	5	240	020000000300000004000000000088c00000a8c00000c8c00000e8c0000004c1000014c1000024c1000034c1000044c1000054c1000064c1000074c1000082c100008ac1000092c100009ac1150000001600170018001900170018	{"timestamp": 2, "pose_frame_id": 3, "pose_origin_id": 4, "pose_x": -4.25, "pose_y": -5.25, "pose_z": -6.25, "pose_angle_rad": -7.25, "pose_pitch_rad": -8.25, "lwheel_speed_mmps": -9.25, "rwheel_speed_mmps": -10.25, "head_angle_rad": -11.25, "lift_height_rad": -12.25, "accel_x": -13.25, "accel_y": -14.25, "accel_z": -15.25, "gyro_x": -16.25, "gyro_y": -17.25, "gyro_z": -18.25, "battery_voltage": -19.25, "status": 21, "cliff_data_raw": [22, 23, 24, 25], "backpack_touch_sensor_raw": 23, "curr_path_segment": 24}
+RobotState	default	5	240	00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000	{"timestamp": 0, "pose_frame_id": 0, "pose_origin_id": 0, "pose_x": 0.0, "pose_y": 0.0, "pose_z": 0.0, "pose_angle_rad": 0.0, "pose_pitch_rad": 0.0, "lwheel_speed_mmps": 0.0, "rwheel_speed_mmps": 0.0, "head_angle_rad": 0.0, "lift_angle_rad": 0.0, "accel_x": 0.0, "accel_y": 0.0, "accel_z": 0.0, "gyro_x": 0.0, "gyro_y": 0.0, "gyro_z": 0.0, "battery_voltage": 0.0, "status": 0, "cliff_data_raw": [0, 0, 0, 0], "backpack_touch_sensor_raw": 0, "curr_path_segment": 0}
+RobotState	sample	5	240	020000000300000004000000000088c00000a8c00000c8c00000e8c0000004c1000014c1000024c1000034c1000044c1000054c1000064c1000074c1000082c100008ac1000092c100009ac1150000001600170018001900170018	{"timestamp": 2, "pose_frame_id": 3, "pose_origin_id": 4, "pose_x": -4.25, "pose_y": -5.25, "pose_z": -6.25, "pose_angle_rad": -7.25, "pose_pitch_rad": -8.25, "lwheel_speed_mmps": -9.25, "rwheel_speed_mmps": -10.25, "head_angle_rad": -11.25, "lift_angle_rad": -12.25, "accel_x": -13.25, "accel_y": -14.25, "accel_z": -15.25, "gyro_x": -16.25, "gyro_y": -17.25, "gyro_z": -18.25, "battery_voltage": -19.25, "status": 21, "cliff_data_raw": [22, 23, 24, 25], "backpack_touch_sensor_raw": 23, "curr_path_segment": 24}
 AnimationState	default	5	241	000000000000000000000000000000	{"timestamp": 0, "num_anim_bytes_played": 0, "num_audio_frames_played": 0, "enabled_anim_tracks": 0, "tag": 0, "client_drop_count": 0}
 AnimationState	sample	5	241	02000000fdfffffffcffffff050607	{"timestamp": 2, "num_anim_bytes_played": -3, "num_audio_frames_played": -4, "enabled_anim_tracks": 5, "tag": 6, "client_drop_count": 7}
 ImageChunk	default	5	242	0000000000000000000000000000000000000000	{"frame_timestamp": 0, "image_id": 0, "chunk_debug": 0, "image_encoding": 0, "image_resolution": 0, "image_chunk_count": 0, "chunk_id": 0, "status": 0, "data": []}

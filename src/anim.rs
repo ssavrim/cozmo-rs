@@ -276,7 +276,38 @@ impl PreprocessedClip {
                 }
                 "RecordHeadingKeyFrame" => out.push(at, RecordHeading::default())?,
                 "TurnToRecordedHeadingKeyFrame" => {
-                    out.push(at, TurnToRecordedHeading::default())?
+                    let default = TurnToRecordedHeading::default();
+                    // Missing values take the defaults of the animation format.
+                    let signed = |key: &str, missing: i16| {
+                        v[key].as_i64().map_or(missing, |value| {
+                            value.clamp(i16::MIN.into(), i16::MAX.into()) as i16
+                        })
+                    };
+                    let unsigned = |key: &str, missing: u16| {
+                        v[key]
+                            .as_i64()
+                            .map_or(missing, |value| value.clamp(0, u16::MAX.into()) as u16)
+                    };
+                    out.push(
+                        at,
+                        TurnToRecordedHeading {
+                            offset_deg: signed("offset_deg", default.offset_deg),
+                            speed_deg_per_sec: signed("speed_degPerSec", default.speed_deg_per_sec),
+                            accel_deg_per_sec_2: signed(
+                                "accel_degPerSec2",
+                                default.accel_deg_per_sec_2,
+                            ),
+                            decel_deg_per_sec_2: signed(
+                                "decel_degPerSec2",
+                                default.decel_deg_per_sec_2,
+                            ),
+                            tolerance_deg: unsigned("tolerance_deg", default.tolerance_deg),
+                            num_half_revs: unsigned("numHalfRevs", default.num_half_revs),
+                            use_shortest_dir: v["useShortestDir"]
+                                .as_bool()
+                                .unwrap_or(default.use_shortest_dir),
+                        },
+                    )?;
                 }
                 "BodyMotionKeyFrame" => {
                     let (speed, radius) = body_motion_command(&v["radius_mm"], integer("speed"))?;
@@ -284,7 +315,7 @@ impl PreprocessedClip {
                         at,
                         AnimBody {
                             speed,
-                            curvature_radius_mm: radius,
+                            radius_mm: radius,
                         },
                     )?;
                     out.push(at.saturating_add(duration), AnimBody::default())?;

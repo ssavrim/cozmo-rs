@@ -37,6 +37,39 @@ fn screen_matches_reference_and_captured_images() {
 }
 
 #[test]
+fn a_blank_column_after_a_drawn_one_does_not_shift_the_image() {
+    // Columns 10 and 12 are drawn over the full height, or only partly: the encoder drops the skip
+    // that ends a partly drawn column.
+    for height in [image::HEIGHT, 10, 20] {
+        let mut pixels = [0; image::PIXELS];
+        for y in 0..height {
+            pixels[y * image::WIDTH + 10] = 1;
+            pixels[y * image::WIDTH + 12] = 1;
+        }
+        let encoded = image::encode(&pixels).unwrap();
+        assert_eq!(image::decode(&encoded).unwrap(), pixels, "height {height}");
+    }
+    // Rectangles at every offset, with blank and repeated columns between them.
+    for x in 0..image::WIDTH - 24 {
+        for (gap, height) in [(1, 5), (1, 17), (2, 31), (3, 32), (7, 18)] {
+            let mut pixels = [0; image::PIXELS];
+            for y in 0..height {
+                for column in (x..x + 3).chain(x + 3 + gap..x + 10 + gap) {
+                    pixels[(image::HEIGHT - 1 - y) * image::WIDTH + column] = 1;
+                }
+                pixels[y * image::WIDTH + x + 20] = 1;
+            }
+            let encoded = image::encode(&pixels).unwrap();
+            assert_eq!(
+                image::decode(&encoded).unwrap(),
+                pixels,
+                "{x} {gap} {height}"
+            );
+        }
+    }
+}
+
+#[test]
 fn audio_matches_reference_for_every_i16_sample() {
     let expected = include_bytes!("fixtures/mulaw.bin");
     for (i, sample) in (-32768i32..=32767).enumerate() {

@@ -224,7 +224,7 @@ fn wire_compatibility() {
                         value,
                         ObjectConnect {
                             factory_id: 2,
-                            connect: true
+                            object_id: 3
                         }
                     );
                 }
@@ -445,30 +445,26 @@ fn wire_compatibility() {
                 assert_eq!(packet.payload, bytes);
                 assert!(packet.decode().unwrap().is_some());
             }
-            "TurnInPlaceAtSpeed" => {
-                assert_eq!(TurnInPlaceAtSpeed::PACKET_TYPE as u8, expected_kind);
-                assert_eq!(TurnInPlaceAtSpeed::ID, expected_id);
-                let value = TurnInPlaceAtSpeed::from_bytes(&bytes).unwrap();
+            "DriveArc" => {
+                assert_eq!(DriveArc::PACKET_TYPE as u8, expected_kind);
+                assert_eq!(DriveArc::ID, expected_id);
+                let value = DriveArc::from_bytes(&bytes).unwrap();
                 if fields[1] == "sample" {
                     assert_eq!(
                         value,
-                        TurnInPlaceAtSpeed {
-                            wheel_speed_mmps: -1.25,
-                            wheel_accel_mmps2: -2.25,
-                            direction: -4
+                        DriveArc {
+                            speed: -1.25,
+                            accel: -2.25,
+                            radius_mm: -4
                         }
                     );
                 }
-                assert_eq!(
-                    value.to_bytes().unwrap(),
-                    bytes,
-                    "TurnInPlaceAtSpeed roundtrip"
-                );
+                assert_eq!(value.to_bytes().unwrap(), bytes, "DriveArc roundtrip");
                 if fields[1] == "default" {
                     assert_eq!(
-                        TurnInPlaceAtSpeed::default().to_bytes().unwrap(),
+                        DriveArc::default().to_bytes().unwrap(),
                         bytes,
-                        "TurnInPlaceAtSpeed default"
+                        "DriveArc default"
                     );
                 }
                 let packet = value.to_packet().unwrap();
@@ -1291,7 +1287,18 @@ fn wire_compatibility() {
                 assert_eq!(TurnToRecordedHeading::ID, expected_id);
                 let value = TurnToRecordedHeading::from_bytes(&bytes).unwrap();
                 if fields[1] == "sample" {
-                    assert_eq!(value, TurnToRecordedHeading {});
+                    assert_eq!(
+                        value,
+                        TurnToRecordedHeading {
+                            offset_deg: -2,
+                            speed_deg_per_sec: -3,
+                            accel_deg_per_sec_2: -4,
+                            decel_deg_per_sec_2: -5,
+                            tolerance_deg: 6,
+                            num_half_revs: 7,
+                            use_shortest_dir: true
+                        }
+                    );
                 }
                 assert_eq!(
                     value.to_bytes().unwrap(),
@@ -1444,7 +1451,7 @@ fn wire_compatibility() {
                         value,
                         AnimBody {
                             speed: -2,
-                            curvature_radius_mm: -3
+                            radius_mm: -3
                         }
                     );
                 }
@@ -1498,23 +1505,23 @@ fn wire_compatibility() {
                 assert_eq!(packet.payload, bytes);
                 assert!(packet.decode().unwrap().is_some());
             }
-            "EnableAnimationState" => {
-                assert_eq!(EnableAnimationState::PACKET_TYPE as u8, expected_kind);
-                assert_eq!(EnableAnimationState::ID, expected_id);
-                let value = EnableAnimationState::from_bytes(&bytes).unwrap();
+            "InitAnimController" => {
+                assert_eq!(InitAnimController::PACKET_TYPE as u8, expected_kind);
+                assert_eq!(InitAnimController::ID, expected_id);
+                let value = InitAnimController::from_bytes(&bytes).unwrap();
                 if fields[1] == "sample" {
-                    assert_eq!(value, EnableAnimationState {});
+                    assert_eq!(value, InitAnimController {});
                 }
                 assert_eq!(
                     value.to_bytes().unwrap(),
                     bytes,
-                    "EnableAnimationState roundtrip"
+                    "InitAnimController roundtrip"
                 );
                 if fields[1] == "default" {
                     assert_eq!(
-                        EnableAnimationState::default().to_bytes().unwrap(),
+                        InitAnimController::default().to_bytes().unwrap(),
                         bytes,
-                        "EnableAnimationState default"
+                        "InitAnimController default"
                     );
                 }
                 let packet = value.to_packet().unwrap();
@@ -2406,7 +2413,7 @@ fn wire_compatibility() {
                             lwheel_speed_mmps: -9.25,
                             rwheel_speed_mmps: -10.25,
                             head_angle_rad: -11.25,
-                            lift_height_rad: -12.25,
+                            lift_angle_rad: -12.25,
                             accel_x: -13.25,
                             accel_y: -14.25,
                             accel_z: -15.25,

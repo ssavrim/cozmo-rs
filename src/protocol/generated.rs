@@ -632,26 +632,26 @@ impl super::Message for CubeLights {
 #[derive(Debug, Clone, PartialEq)]
 pub struct ObjectConnect {
     pub factory_id: u32,
-    pub connect: bool,
+    pub object_id: u8,
 }
 impl Default for ObjectConnect {
     fn default() -> Self {
         Self {
             factory_id: 0,
-            connect: false,
+            object_id: 0,
         }
     }
 }
 impl Wire for ObjectConnect {
     fn write(&self, out: &mut Vec<u8>) -> Result<()> {
         self.factory_id.write(out)?;
-        self.connect.write(out)?;
+        self.object_id.write(out)?;
         Ok(())
     }
     fn read(reader: &mut Reader<'_>) -> Result<Self> {
         Ok(Self {
             factory_id: Wire::read(reader)?,
-            connect: Wire::read(reader)?,
+            object_id: Wire::read(reader)?,
         })
     }
 }
@@ -881,36 +881,36 @@ impl super::Message for DriveWheels {
     const ID: Option<u8> = Some(50);
 }
 #[derive(Debug, Clone, PartialEq)]
-pub struct TurnInPlaceAtSpeed {
-    pub wheel_speed_mmps: f32,
-    pub wheel_accel_mmps2: f32,
-    pub direction: i16,
+pub struct DriveArc {
+    pub speed: f32,
+    pub accel: f32,
+    pub radius_mm: i16,
 }
-impl Default for TurnInPlaceAtSpeed {
+impl Default for DriveArc {
     fn default() -> Self {
         Self {
-            wheel_speed_mmps: 0.0,
-            wheel_accel_mmps2: 0.0,
-            direction: 0,
+            speed: 0.0,
+            accel: 0.0,
+            radius_mm: 0,
         }
     }
 }
-impl Wire for TurnInPlaceAtSpeed {
+impl Wire for DriveArc {
     fn write(&self, out: &mut Vec<u8>) -> Result<()> {
-        self.wheel_speed_mmps.write(out)?;
-        self.wheel_accel_mmps2.write(out)?;
-        self.direction.write(out)?;
+        self.speed.write(out)?;
+        self.accel.write(out)?;
+        self.radius_mm.write(out)?;
         Ok(())
     }
     fn read(reader: &mut Reader<'_>) -> Result<Self> {
         Ok(Self {
-            wheel_speed_mmps: Wire::read(reader)?,
-            wheel_accel_mmps2: Wire::read(reader)?,
-            direction: Wire::read(reader)?,
+            speed: Wire::read(reader)?,
+            accel: Wire::read(reader)?,
+            radius_mm: Wire::read(reader)?,
         })
     }
 }
-impl super::Message for TurnInPlaceAtSpeed {
+impl super::Message for DriveArc {
     const PACKET_TYPE: PacketType = PacketType::Command;
     const ID: Option<u8> = Some(51);
 }
@@ -1910,20 +1910,49 @@ impl super::Message for RecordHeading {
     const ID: Option<u8> = Some(145);
 }
 #[derive(Debug, Clone, PartialEq)]
-pub struct TurnToRecordedHeading {}
+pub struct TurnToRecordedHeading {
+    pub offset_deg: i16,
+    pub speed_deg_per_sec: i16,
+    pub accel_deg_per_sec_2: i16,
+    pub decel_deg_per_sec_2: i16,
+    pub tolerance_deg: u16,
+    pub num_half_revs: u16,
+    pub use_shortest_dir: bool,
+}
 impl Default for TurnToRecordedHeading {
     fn default() -> Self {
-        Self {}
+        Self {
+            offset_deg: 0,
+            speed_deg_per_sec: 0,
+            accel_deg_per_sec_2: 1000,
+            decel_deg_per_sec_2: 1000,
+            tolerance_deg: 2,
+            num_half_revs: 0,
+            use_shortest_dir: false,
+        }
     }
 }
 impl Wire for TurnToRecordedHeading {
     fn write(&self, out: &mut Vec<u8>) -> Result<()> {
-        let _ = out;
+        self.offset_deg.write(out)?;
+        self.speed_deg_per_sec.write(out)?;
+        self.accel_deg_per_sec_2.write(out)?;
+        self.decel_deg_per_sec_2.write(out)?;
+        self.tolerance_deg.write(out)?;
+        self.num_half_revs.write(out)?;
+        self.use_shortest_dir.write(out)?;
         Ok(())
     }
     fn read(reader: &mut Reader<'_>) -> Result<Self> {
-        let _ = reader;
-        Ok(Self {})
+        Ok(Self {
+            offset_deg: Wire::read(reader)?,
+            speed_deg_per_sec: Wire::read(reader)?,
+            accel_deg_per_sec_2: Wire::read(reader)?,
+            decel_deg_per_sec_2: Wire::read(reader)?,
+            tolerance_deg: Wire::read(reader)?,
+            num_half_revs: Wire::read(reader)?,
+            use_shortest_dir: Wire::read(reader)?,
+        })
     }
 }
 impl super::Message for TurnToRecordedHeading {
@@ -2069,26 +2098,26 @@ impl super::Message for AnimBackpackLights {
 #[derive(Debug, Clone, PartialEq)]
 pub struct AnimBody {
     pub speed: i16,
-    pub curvature_radius_mm: i16,
+    pub radius_mm: i16,
 }
 impl Default for AnimBody {
     fn default() -> Self {
         Self {
             speed: 0,
-            curvature_radius_mm: 32767,
+            radius_mm: 32767,
         }
     }
 }
 impl Wire for AnimBody {
     fn write(&self, out: &mut Vec<u8>) -> Result<()> {
         self.speed.write(out)?;
-        self.curvature_radius_mm.write(out)?;
+        self.radius_mm.write(out)?;
         Ok(())
     }
     fn read(reader: &mut Reader<'_>) -> Result<Self> {
         Ok(Self {
             speed: Wire::read(reader)?,
-            curvature_radius_mm: Wire::read(reader)?,
+            radius_mm: Wire::read(reader)?,
         })
     }
 }
@@ -2142,13 +2171,13 @@ impl super::Message for StartAnimation {
     const ID: Option<u8> = Some(155);
 }
 #[derive(Debug, Clone, PartialEq)]
-pub struct EnableAnimationState {}
-impl Default for EnableAnimationState {
+pub struct InitAnimController {}
+impl Default for InitAnimController {
     fn default() -> Self {
         Self {}
     }
 }
-impl Wire for EnableAnimationState {
+impl Wire for InitAnimController {
     fn write(&self, out: &mut Vec<u8>) -> Result<()> {
         let _ = out;
         Ok(())
@@ -2158,7 +2187,7 @@ impl Wire for EnableAnimationState {
         Ok(Self {})
     }
 }
-impl super::Message for EnableAnimationState {
+impl super::Message for InitAnimController {
     const PACKET_TYPE: PacketType = PacketType::Command;
     const ID: Option<u8> = Some(159);
 }
@@ -3138,7 +3167,7 @@ pub struct RobotState {
     pub lwheel_speed_mmps: f32,
     pub rwheel_speed_mmps: f32,
     pub head_angle_rad: f32,
-    pub lift_height_rad: f32,
+    pub lift_angle_rad: f32,
     pub accel_x: f32,
     pub accel_y: f32,
     pub accel_z: f32,
@@ -3165,7 +3194,7 @@ impl Default for RobotState {
             lwheel_speed_mmps: 0.0,
             rwheel_speed_mmps: 0.0,
             head_angle_rad: 0.0,
-            lift_height_rad: 0.0,
+            lift_angle_rad: 0.0,
             accel_x: 0.0,
             accel_y: 0.0,
             accel_z: 0.0,
@@ -3193,7 +3222,7 @@ impl Wire for RobotState {
         self.lwheel_speed_mmps.write(out)?;
         self.rwheel_speed_mmps.write(out)?;
         self.head_angle_rad.write(out)?;
-        self.lift_height_rad.write(out)?;
+        self.lift_angle_rad.write(out)?;
         self.accel_x.write(out)?;
         self.accel_y.write(out)?;
         self.accel_z.write(out)?;
@@ -3220,7 +3249,7 @@ impl Wire for RobotState {
             lwheel_speed_mmps: Wire::read(reader)?,
             rwheel_speed_mmps: Wire::read(reader)?,
             head_angle_rad: Wire::read(reader)?,
-            lift_height_rad: Wire::read(reader)?,
+            lift_angle_rad: Wire::read(reader)?,
             accel_x: Wire::read(reader)?,
             accel_y: Wire::read(reader)?,
             accel_z: Wire::read(reader)?,
@@ -5494,7 +5523,7 @@ pub enum DecodedPacket {
     LightStateSide(LightStateSide),
     Enable(Enable),
     DriveWheels(DriveWheels),
-    TurnInPlaceAtSpeed(TurnInPlaceAtSpeed),
+    DriveArc(DriveArc),
     MoveLift(MoveLift),
     MoveHead(MoveHead),
     SetLiftHeight(SetLiftHeight),
@@ -5534,7 +5563,7 @@ pub enum DecodedPacket {
     AnimBody(AnimBody),
     EndAnimation(EndAnimation),
     StartAnimation(StartAnimation),
-    EnableAnimationState(EnableAnimationState),
+    InitAnimController(InitAnimController),
     ShutdownRobot(ShutdownRobot),
     WifiOff(WifiOff),
     FirmwareUpdate(Box<FirmwareUpdate>),
@@ -5682,9 +5711,9 @@ impl super::Packet {
             (PacketType::Command, Some(50)) => Some(DecodedPacket::DriveWheels(
                 DriveWheels::from_bytes(&self.payload)?,
             )),
-            (PacketType::Command, Some(51)) => Some(DecodedPacket::TurnInPlaceAtSpeed(
-                TurnInPlaceAtSpeed::from_bytes(&self.payload)?,
-            )),
+            (PacketType::Command, Some(51)) => Some(DecodedPacket::DriveArc(DriveArc::from_bytes(
+                &self.payload,
+            )?)),
             (PacketType::Command, Some(52)) => Some(DecodedPacket::MoveLift(MoveLift::from_bytes(
                 &self.payload,
             )?)),
@@ -5802,8 +5831,8 @@ impl super::Packet {
             (PacketType::Command, Some(155)) => Some(DecodedPacket::StartAnimation(
                 StartAnimation::from_bytes(&self.payload)?,
             )),
-            (PacketType::Command, Some(159)) => Some(DecodedPacket::EnableAnimationState(
-                EnableAnimationState::from_bytes(&self.payload)?,
+            (PacketType::Command, Some(159)) => Some(DecodedPacket::InitAnimController(
+                InitAnimController::from_bytes(&self.payload)?,
             )),
             (PacketType::Command, Some(169)) => Some(DecodedPacket::ShutdownRobot(
                 ShutdownRobot::from_bytes(&self.payload)?,
