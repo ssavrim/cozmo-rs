@@ -267,9 +267,8 @@ fn charge(budget: &mut u64, size: u64) -> Result<()> {
     *budget = budget.checked_sub(size).ok_or(Error::LengthOverflow)?;
     Ok(())
 }
-/// Write an archive entry to a file, within the budget.
-fn copy_entry(entry: &mut zip::read::ZipFile<'_>, target: &Path, budget: &mut u64) -> Result<()> {
-    let size = entry.size();
+/// Write an archive entry of `size` decoded bytes to a file, within the budget.
+fn copy_entry(entry: impl Read, size: u64, target: &Path, budget: &mut u64) -> Result<()> {
     charge(budget, size)?;
     let mut out = File::create(target)?;
     if std::io::copy(&mut entry.take(size + 1), &mut out)? != size {
@@ -299,7 +298,7 @@ fn extract<R: Read + Seek>(
     // Files written from this archive. One from an earlier archive may be replaced.
     let mut written = HashSet::new();
     for i in 0..z.len() {
-        let mut f = z.by_index(i)?;
+        let f = z.by_index(i)?;
         let name = f.name().to_string();
         if strip_assets
             && !(name == "assets/resources.txt" || name.starts_with("assets/cozmo_resources/"))
@@ -342,7 +341,8 @@ fn extract<R: Read + Seek>(
         if let Some(parent) = target.parent() {
             std::fs::create_dir_all(parent)?;
         }
-        copy_entry(&mut f, &target, budget)?;
+        let size = f.size();
+        copy_entry(f, size, &target, budget)?;
     }
     Ok(())
 }
@@ -501,7 +501,9 @@ pub fn prepare(source: impl AsRef<Path>, options: &PrepareOptions) -> Result<Res
                     .and_then(|s| s.to_str())
                     .ok_or(Error::Invalid("OBB member name"))?
             });
-            copy_entry(&mut zip.by_name(name)?, &path, &mut budget)?;
+            let entry = zip.by_name(name)?;
+            let size = entry.size();
+            copy_entry(entry, size, &path, &mut budget)?;
             *target = Some(path);
         }
     } else if names.iter().any(|n| n == "AndroidManifest.xml") {
