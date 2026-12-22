@@ -113,3 +113,5 @@ Changes since commit `7927fd1`.
 
 - `serde_json`, `image`, `zip`, `ctrlc` and `minifb` are semver ranges instead of
   exact versions. `Cargo.lock` is unchanged.
+- The library compiles with `zip` 2.5 and 2.6, which a new project gets by
+  default. `Cargo.lock` now has 2.6.1.
