@@ -812,3 +812,27 @@ fn listen_serves_successive_sessions_and_peer_restarts() {
     assert_eq!(server.peer_addr(), third.local_addr().ok());
     assert_eq!(receive_connect(&third), 0);
 }
+
+#[test]
+fn objects_connect_to_a_slot_from_0_to_3() {
+    let mut robot = common::Robot::start();
+    let mut client = cozmo::Client::connect(robot.address, common::TIMEOUT).unwrap();
+    for slot in 0..4u8 {
+        client
+            .set_object_connection(0x100 + slot as u32, slot)
+            .unwrap();
+    }
+    assert!(client.set_object_connection(0x100, 4).is_err());
+    client.wait(Duration::from_millis(200)).unwrap();
+    client.disconnect().unwrap();
+    drop(client);
+    let sent: Vec<_> = robot.commands();
+    assert_eq!(
+        sent.iter()
+            .filter(|id| Some(**id) == ObjectConnect::ID)
+            .count(),
+        4
+    );
+    let slots = robot.object_connections.lock().unwrap().clone();
+    assert_eq!(slots, [(0x100, 0), (0x101, 1), (0x102, 2), (0x103, 3)]);
+}

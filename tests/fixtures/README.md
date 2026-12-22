@@ -30,6 +30,11 @@ repository alone cannot prove. cozmo-rs is derived from PyCozmo (see
 | `screen_images.tsv` | 28 screen images. Tab-separated: name, 128×64 pixels as `0`/`1`, expected encoding, a second encoding of the same image (hexadecimal). | Synthetic patterns; the test presents the encodings as reference and captured ones | `media.rs` |
 | `mulaw.bin` | 65536 bytes: the µ-law code of every signed 16-bit sample, from -32768 to 32767. | Reference encoder | `media.rs` |
 
+The lines of `ObjectConnect` and `TurnToRecordedHeading` in `packets.tsv`, and the
+packet 146 of `animation_packets.json`, were encoded with
+[ssavrim/pycozmo](https://github.com/ssavrim/pycozmo) at `4603f2b`
+(`pycozmo.protocol_encoder`, `Packet.to_bytes()`).
+
 ### Animations and audio bank
 
 | File | Content | Origin | Read by |

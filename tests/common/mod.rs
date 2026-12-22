@@ -31,6 +31,8 @@ pub struct Robot {
     pub burst: Arc<AtomicU32>,
     /// The events reported for each path, started then completed by default.
     pub path_events: Arc<Mutex<Vec<PathEvent>>>,
+    /// The factory ID and the slot of each object connection asked.
+    pub object_connections: Arc<Mutex<Vec<(u32, u8)>>>,
     received: Arc<Mutex<Vec<u8>>>,
     server: Option<thread::JoinHandle<Vec<u8>>>,
 }
@@ -50,6 +52,8 @@ impl Robot {
             (None, PathEventType::PATH_COMPLETED),
         ]));
         let paths = path_events.clone();
+        let object_connections = Arc::new(Mutex::new(Vec::new()));
+        let objects = object_connections.clone();
         let received = Arc::new(Mutex::new(Vec::new()));
         let received_thread = received.clone();
         let server = thread::spawn(move || {
@@ -82,6 +86,12 @@ impl Robot {
                                 })
                                 .unwrap();
                         }
+                    }
+                    if let Ok(object) = packet.parse::<ObjectConnect>() {
+                        objects
+                            .lock()
+                            .unwrap()
+                            .push((object.factory_id, object.object_id));
                     }
                     if packet.id == StopAllMotors::ID {
                         turning = 0.;
@@ -158,6 +168,7 @@ impl Robot {
             stop,
             burst,
             path_events,
+            object_connections,
             received,
             server: Some(server),
         }

@@ -163,9 +163,9 @@
           "default": 0
         },
         {
-          "name": "connect",
-          "type": "bool",
-          "default": false
+          "name": "object_id",
+          "type": "u8",
+          "default": 0
         }
       ]
     },
@@ -302,23 +302,23 @@
       ]
     },
     {
-      "name": "TurnInPlaceAtSpeed",
+      "name": "DriveArc",
       "kind": 4,
       "id": 51,
       "group": "motors",
       "fields": [
         {
-          "name": "wheel_speed_mmps",
+          "name": "speed",
           "type": "f32",
           "default": 0.0
         },
         {
-          "name": "wheel_accel_mmps2",
+          "name": "accel",
           "type": "f32",
           "default": 0.0
         },
         {
-          "name": "direction",
+          "name": "radius_mm",
           "type": "i16",
           "default": 0
         }
@@ -1013,7 +1013,43 @@
       "kind": 4,
       "id": 146,
       "group": "anim",
-      "fields": []
+      "fields": [
+        {
+          "name": "offset_deg",
+          "type": "i16",
+          "default": 0
+        },
+        {
+          "name": "speed_deg_per_sec",
+          "type": "i16",
+          "default": 0
+        },
+        {
+          "name": "accel_deg_per_sec_2",
+          "type": "i16",
+          "default": 1000
+        },
+        {
+          "name": "decel_deg_per_sec_2",
+          "type": "i16",
+          "default": 1000
+        },
+        {
+          "name": "tolerance_deg",
+          "type": "u16",
+          "default": 2
+        },
+        {
+          "name": "num_half_revs",
+          "type": "u16",
+          "default": 0
+        },
+        {
+          "name": "use_shortest_dir",
+          "type": "bool",
+          "default": false
+        }
+      ]
     },
     {
       "name": "AnimHead",
@@ -1112,7 +1148,7 @@
           "default": 0
         },
         {
-          "name": "curvature_radius_mm",
+          "name": "radius_mm",
           "type": "i16",
           "default": 32767
         }
@@ -1139,7 +1175,7 @@
       ]
     },
     {
-      "name": "EnableAnimationState",
+      "name": "InitAnimController",
       "kind": 4,
       "id": 159,
       "group": "system",
@@ -1843,7 +1879,7 @@
           "default": 0.0
         },
         {
-          "name": "lift_height_rad",
+          "name": "lift_angle_rad",
           "type": "f32",
           "default": 0.0
         },

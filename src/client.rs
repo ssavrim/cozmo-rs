@@ -171,7 +171,7 @@ impl Client {
                     value.pose_angle_rad,
                     value.pose_pitch_rad,
                     value.head_angle_rad,
-                    value.lift_height_rad,
+                    value.lift_angle_rad,
                     value.accel_x,
                     value.accel_y,
                     value.accel_z,
@@ -520,10 +520,18 @@ impl Client {
     pub fn drain_events(&mut self) -> impl Iterator<Item = crate::event::Event> + '_ {
         self.events.drain(..)
     }
-    pub fn set_object_connection(&mut self, factory_id: u32, connect: bool) -> Result<()> {
+    /// Connect a discovered cube or charger to one of the robot's four object slots (0 to 3), so that
+    /// several can be connected at once. A factory ID of 0 disconnects the object in the slot.
+    ///
+    /// Completion is asynchronous: the robot answers with `ObjectConnectionState`, whose object ID
+    /// addresses the cube.
+    pub fn set_object_connection(&mut self, factory_id: u32, slot: u8) -> Result<()> {
+        if slot > 3 {
+            return Err(Error::Invalid("object slot"));
+        }
         self.send(&ObjectConnect {
             factory_id,
-            connect,
+            object_id: slot,
         })
     }
     pub fn set_object_accel_stream(&mut self, object_id: u32, enable: bool) -> Result<()> {
@@ -691,7 +699,7 @@ impl Client {
     }
     pub fn enable_animations(&mut self, enabled: bool) -> Result<()> {
         if enabled {
-            self.send(&EnableAnimationState::default())?;
+            self.send(&InitAnimController::default())?;
         }
         self.animation.enabled = enabled;
         Ok(())

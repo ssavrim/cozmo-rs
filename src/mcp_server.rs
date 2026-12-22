@@ -103,7 +103,7 @@ impl AnimationWheelGuard {
                 // Match the scheduler's rounding and last body command per frame.
                 // Frame zero starts the stream, and keyframes begin at frame one.
                 let frame = 1 + (f64::from(time - start) * 30. / 1000.).round_ties_even() as i64;
-                let direction = if body.speed == 0 || body.curvature_radius_mm == 0 {
+                let direction = if body.speed == 0 || body.radius_mm == 0 {
                     AnimationDirection::Still
                 } else if body.speed < 0 {
                     AnimationDirection::Reverse
@@ -874,7 +874,7 @@ impl RobotController {
                     c.poll(Duration::from_millis(50))?;
                 }
                 let id = factory.ok_or(Error::Invalid("no cube found; wake it by moving it"))?;
-                c.set_object_connection(id, true)?;
+                c.set_object_connection(id, 1)?;
                 let deadline = Instant::now() + Duration::from_secs(10);
                 while Instant::now() < deadline {
                     if stop_requested(&cancel, &cancel_state, request) {

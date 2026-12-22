@@ -129,25 +129,19 @@ impl Encoder {
 pub fn decode(data: &[u8]) -> Result<[u8; PIXELS]> {
     let mut pixels = [0; PIXELS];
     let (mut x, mut y) = (0usize, 0usize);
-    let (mut last_draw, mut repeat_shift) = (false, false);
     for byte in data {
         let command = byte >> 6;
         let bits = (byte & 63) as usize;
+        if command < 2 && y > 0 {
+            // A column command ends a column that is only partly drawn: the encoder drops its last skip.
+            x += 1;
+            y = 0;
+        }
         match command {
-            0 => {
-                if last_draw {
-                    x += 1;
-                }
-                // PyCozmo can emit a final skip past the right edge. No pixels are written.
-                x = (x + bits + 1).min(WIDTH);
-                y = 0;
-                last_draw = false;
-                repeat_shift = false;
-            }
+            // Skip columns. PyCozmo can emit a final skip past the right edge. No pixels are written.
+            0 => x = (x + bits + 1).min(WIDTH),
+            // Repeat the previous column.
             1 => {
-                if !repeat_shift {
-                    x += 1;
-                }
                 for _ in 0..bits + 1 {
                     if x == 0 || x >= WIDTH {
                         return Err(Error::Invalid("screen repeat column"));
@@ -157,35 +151,24 @@ pub fn decode(data: &[u8]) -> Result<[u8; PIXELS]> {
                     }
                     x += 1;
                 }
-                y = 0;
-                last_draw = false;
-                repeat_shift = true;
             }
-            2 | 3 => {
-                let draw = bits & 3 != 0;
+            // Draw or skip pixels in the column.
+            _ => {
                 let count = (bits >> 2) + 1 + if command == 3 { 16 } else { 0 };
                 if x >= WIDTH || y + count > HEIGHT {
                     return Err(Error::Invalid("screen pixel run"));
                 }
-                if draw {
+                if bits & 3 != 0 {
                     for row in y..y + count {
                         pixels[row * WIDTH + x] = 1;
                     }
                 }
                 y += count;
-                if y >= HEIGHT {
-                    repeat_shift = true;
+                if y == HEIGHT {
                     x += 1;
-                    y -= HEIGHT;
-                } else {
-                    repeat_shift = false;
+                    y = 0;
                 }
-                last_draw = command == 2;
             }
-            _ => unreachable!(),
-        }
-        if x > WIDTH {
-            return Err(Error::Invalid("screen column"));
         }
     }
     Ok(pixels)
